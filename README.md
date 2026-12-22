@@ -1,0 +1,98 @@
+# Batch Export for FreeCAD
+
+Pick the faces to laser-cut and the bodies to print once; regenerate every DXF and STEP in one
+click, or from the command line. The list is a small text file next to your document.
+
+- **DXF** is made from the selected face itself, not from a projected view: outline and holes at
+  true scale in mm, circles and arcs kept as circles and arcs, whatever the depth in the assembly.
+  Flat plates only; folded sheet metal is out of scope.
+- **STEP** (and STL, 3MF) holds the part in its own frame, not where the assembly puts it.
+- **Your `.FCStd` is never saved nor modified** by the addon.
+
+## Install
+
+Clone this repository, start FreeCAD once if you never did, then run `install.cmd` (Windows) or
+`./install.sh` (Linux). It links the clone into the `Mod` folder of each FreeCAD found, so
+updating the clone updates the addon. Restart FreeCAD.
+
+## Use the panel
+
+*Batch Export* is a menu and a toolbar, in every workbench. The document has to be saved once.
+
+1. Select a face and click *Add selection*: it becomes a DXF. Select a body: it becomes a STEP.
+   *Auto-fill from document* lists every PartDesign body and guesses which ones are plates.
+2. Check the list. Clicking a row highlights the part. Name and quantity can be edited.
+3. *Export all*, or *Export selected rows*.
+
+To change the face of a part already listed, select the new face and click *Add selection* again.
+
+Auto-fill calls a body a plate when its volume is that of its largest flat face times its
+thickness, within 5 %. It has no thickness limit, so a thick straight block is listed as a DXF
+too: select the body in the 3D view and *Add selection* to turn it into a STEP.
+
+## Use the command line
+
+```
+batch_export.cmd init   robot.FCStd     (Linux: ./batch_export.sh)
+batch_export.cmd export robot.FCStd
+batch_export.cmd list   robot.FCStd
+```
+
+`init` adds the bodies not listed yet and keeps the others. Its options are `--linked`, to include
+the bodies of linked documents, and `--plates-also-step`. `export` returns 1 if an item failed.
+Set `FREECADCMD` to choose which `freecadcmd` runs.
+
+## Files
+
+`robot.export.json`, next to `robot.FCStd`, is worth committing:
+
+```json
+{
+  "version": 1,
+  "output_dir": "fabrication",
+  "dxf_subdir": "laser",
+  "step_subdir": "impression",
+  "plates_also_step": false,
+  "items": [
+    {"object": "Body023", "label": "Rail plate", "kind": "dxf", "face": "Face12",
+     "face_hint": {"normal": [0, 0, 1], "area": 4210.5, "center": [12.0, 40.0, 3.0]},
+     "thickness": 3.0, "quantity": 2, "enabled": true},
+    {"object": "Body040", "label": "Arm", "kind": "step", "formats": ["step", "stl"],
+     "quantity": 1, "enabled": true},
+    {"file": "../base/motor.FCStd", "object": "Body", "label": "Motor plate",
+     "kind": "dxf", "face": "auto"}
+  ]
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `output_dir` | Relative to the document, or absolute |
+| `object`, `file` | Internal name of the part; the document it lives in, when it is another one |
+| `label`, `name` | Label, refreshed at each export; optional file name to use instead |
+| `face` | A face, or `auto` for the largest flat one |
+| `face_hint` | What the face looked like, to find it again. Written by the addon |
+| `thickness` | Measured at each export |
+| `formats` | Among `dxf`, `step`, `stl`, `3mf`; the default follows `kind` |
+
+This gives `fabrication/laser/Rail_plate_ep3_x2.dxf` and `fabrication/impression/Arm.step`. When
+two parts would get the same file name, the internal name is added to both.
+
+**When a part is edited**, FreeCAD may renumber its faces. The face is then searched by its hint:
+same place, or same plane and direction with an area and a centre close to the previous ones. The
+row says *face re-matched*, which is worth a look. If no single face fits, the row is in error and
+nothing is written for it, rather than a wrong outline.
+
+## Tests
+
+```
+freecadcmd tests/run_tests.py
+freecad -M <this folder> -u <scratch user.cfg> tests/gui_smoke.py
+```
+
+The second one drives the panel in a real FreeCAD, writes `gui_smoke.log` in the temporary folder
+(or where `BATCH_EXPORT_SMOKE_LOG` says) and ends FreeCAD.
+
+## Licence
+
+LGPL-2.1-or-later, like FreeCAD.
