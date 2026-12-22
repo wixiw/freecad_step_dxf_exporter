@@ -70,7 +70,12 @@ data); everything it remembers is in the sidecar file.
 
 ### Repo layout (`D:\dev\freecad_step_dxf_exporter`)
 
-- `package.xml`, `README.md`, `LICENSE` (LGPL-2.1-or-later, like FreeCAD)
+- `package.xml`, `README.md`, `LICENSE`. Licence: **LGPL-2.1-or-later** (same
+  as FreeCAD). `LICENSE` holds the full text; `package.xml` declares
+  `<license file="LICENSE">LGPL-2.1-or-later</license>`; every source file
+  starts with
+  `# SPDX-License-Identifier: LGPL-2.1-or-later` and
+  `# SPDX-FileCopyrightText: <year> <copyright holder>`.
 - `Init.py`, `InitGui.py` — register commands and a "Batch Export" toolbar +
   menu shown in every workbench (no workbench switch needed)
 - `batch_export/core.py` — no GUI imports, usable headless:
