@@ -215,6 +215,20 @@ class TestExport(unittest.TestCase):
                                  self.path("laser", "Plate_ep3.step")])
         self.assertAlmostEqual(Part.read(files[1]).Volume, plate().Volume, 2)
 
+    def test_plate_marked_step_only(self):
+        body = self.add_body("Plate", plate())
+        config, _, _ = core.build_config(self.doc)
+        item = config["items"][0]
+        face = core.largest_flat_face(core.own_shape(body))
+        core.set_face(item, core.own_shape(body), face)
+        core.set_kind(item, "step")
+        self.assertEqual(self.export(config)[0].files, [self.path("impression", "Plate.step")])
+        core.build_config(self.doc, config)  # auto-fill again keeps the choice
+        self.assertEqual([i["kind"] for i in config["items"]], ["step"])
+        core.set_kind(item, "dxf")
+        self.assertEqual(item["face"], face)
+        self.check_plate(self.export(config)[0].files[0])
+
     def test_edited_part_keeps_its_face(self):
         body = self.add_body("Plate", plate())
         config, _, _ = core.build_config(self.doc)

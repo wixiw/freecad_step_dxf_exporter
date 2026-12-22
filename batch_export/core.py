@@ -130,6 +130,25 @@ def set_step_of_plate(item, enabled):
         item["formats"] = formats
 
 
+def set_kind(item, kind):
+    """Turn an item into a laser part ("dxf") or a STEP-only part ("step").
+
+    The face of a laser part is kept when it becomes STEP only, so that turning it back gives
+    the same outline; a part that never had a face gets the largest flat one.
+    """
+    if kind not in ("dxf", "step"):
+        raise ExportError(f"unknown kind {kind}")
+    if item["kind"] == kind:
+        return
+    item["kind"] = kind
+    if kind == "step":
+        item.pop("thickness", None)
+        item["formats"] = ["step"]
+    else:
+        item.setdefault("face", "auto")
+        item.pop("formats", None)
+
+
 # --- Documents and shapes ---------------------------------------------------------------------
 
 

@@ -107,6 +107,35 @@ def scenario():
                 for s in Gui.Selection.getSelectionEx("", 0) for name in s.SubElementNames]
     check(selected == [(plate, face)], f"highlight {[(p.Label, f) for p, f in selected]}")
 
+    tip = panel.table.item(0, gui.NAME).toolTip().splitlines()
+    check(tip[0] == f"{outer.Label} › {inner.Label} › Plate", f"tooltip path {tip[0]!r}")
+    check(tip[1] == f"{plate.Name} in {doc.Label}", f"tooltip name {tip[1]!r}")
+    for action in (panel.show_in_tree, panel.zoom_to):
+        Gui.Selection.clearSelection()
+        action(1)
+        settle()
+        selected = [(s.Object, name) for s in Gui.Selection.getSelectionEx("", 0)
+                    for name in s.SubElementNames]
+        check(selected == [(outer, f"{inner.Name}.{block.Name}.")],
+              f"{action.__name__} selects the block")
+
+    panel.set_kind([0], "step")
+    check(panel.table.item(0, gui.KIND).text() == "STEP" and not panel.table.item(0, gui.FACE).text(),
+          "plate set to STEP only")
+    panel.set_kind([0], "dxf")
+    check(panel.config["items"][0].get("face") == face, "back to DXF with its face")
+
+    panel.table.item(0, gui.NAME).setText("Zeta")
+    panel.sort_by(gui.NAME)
+    names = [panel.table.item(r, gui.NAME).text() for r in (0, 1)]
+    check(names == ["Block", "Zeta"], f"sort by name {names}")
+    panel.sort_by(gui.NAME)
+    names = [panel.table.item(r, gui.NAME).text() for r in (0, 1)]
+    check(names == ["Zeta", "Block"], f"sort reversed {names}")
+    check([i.get("name") or i["label"] for i in core.load_config(doc.FileName)["items"]] == names,
+          "sorted order saved")
+    panel.table.item(0, gui.NAME).setText("Plate")
+
     panel.table.selectRow(0)
     panel.remove()
     panel.auto_fill()

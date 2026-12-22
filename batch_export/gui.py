@@ -3,6 +3,7 @@
 """Dock panel, commands, and the "Batch Export" toolbar and menu shown in every workbench."""
 
 import os
+import re
 
 import FreeCAD as App
 import FreeCADGui as Gui
@@ -15,6 +16,24 @@ ON, NAME, KIND, FACE, THICKNESS, QUANTITY, STEP, STATUS = range(len(COLUMNS))
 STATUS_COLORS = {core.OK: "#2e7d32", core.REMATCHED: "#b26a00", core.ERROR: "#c62828"}
 
 _panel = None
+
+
+def _name(item):
+    return item.get("name") or item.get("label", "")
+
+
+def _natural(text):
+    """Sort key putting "Coin 2" before "Coin 10", case ignored."""
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part.casefold())
+            for part in re.split(r"(\d+)", text) if part]
+
+
+SORT_KEYS = {
+    NAME: lambda item: 0,
+    KIND: lambda item: item["kind"],
+    THICKNESS: lambda item: (item.get("thickness") is None, item.get("thickness") or 0),
+    QUANTITY: lambda item: item.get("quantity", 1),
+}
 
 
 class Panel(QtWidgets.QDockWidget):
@@ -60,8 +79,15 @@ class Panel(QtWidgets.QDockWidget):
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().setSectionsClickable(True)
+        self.table.horizontalHeader().sectionClicked.connect(self.sort_by)
+        self.table.horizontalHeader().setToolTip(
+            "Click Name, Kind, Thickness or Qty to sort the list; click again to reverse")
+        self._sorted = None  # (column, descending) of the last sort
         self.table.itemChanged.connect(self._cell_changed)
         self.table.cellClicked.connect(lambda row, _column: self.highlight(row))
+        self.table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._context_menu)
         layout.addWidget(self.table)
 
         edit = QtWidgets.QHBoxLayout()
@@ -115,7 +141,7 @@ class Panel(QtWidgets.QDockWidget):
             self.say(str(error))
         # A list that could not be read must not be edited: saving it would lose the file.
         self.widget().setEnabled(usable)
-        self.fill()
+        self.fill(unsorted=True)
 
     def save(self):
         try:
@@ -123,7 +149,10 @@ class Panel(QtWidgets.QDockWidget):
         except OSError as error:
             self.say(f"List not saved: {error}", error=True)
 
-    def fill(self):
+    def fill(self, unsorted=False):
+        if unsorted:  # rows added or another document: the list is no longer in sort order
+            self._sorted = None
+            self.table.horizontalHeader().setSortIndicatorShown(False)
         self.table.blockSignals(True)
         self.folder.setText(self.config["output_dir"])
         self.plates.setChecked(bool(self.config["plates_also_step"]))
@@ -138,8 +167,9 @@ class Panel(QtWidgets.QDockWidget):
         result = self.results.get(id(item))
         self._cell(row, ON, checked=item.get("enabled", True))
         name = self._cell(row, NAME, item.get("name") or item.get("label", ""), editable=True)
-        name.setToolTip(f"{item['object']} {item.get('file', '')}".strip())
-        self._cell(row, KIND, item["kind"].upper())
+        name.setToolTip(self.where(item))
+        self._cell(row, KIND, item["kind"].upper()).setToolTip(
+            "Right-click: STEP only (no DXF), or laser part (DXF)")
         self._cell(row, FACE, item.get("face", "auto") if dxf else "")
         self._cell(row, THICKNESS, "" if thickness is None else f"{thickness:g}")
         self._cell(row, QUANTITY, str(item.get("quantity", 1)), editable=True)
@@ -163,6 +193,22 @@ class Panel(QtWidgets.QDockWidget):
         cell.setFlags(flags)
         self.table.setItem(row, column, cell)
         return cell
+
+    def sort_by(self, column):
+        """Sort the list by a column, name as tie-break; the new order is saved with the list."""
+        if column not in SORT_KEYS or not self.widget().isEnabled():
+            return
+        descending = self._sorted == (column, False)
+        key = SORT_KEYS[column]
+        self.config["items"].sort(key=lambda item: (key(item), _natural(_name(item))),
+                                  reverse=descending)
+        self._sorted = (column, descending)
+        self.save()
+        self.fill()
+        header = self.table.horizontalHeader()
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(column, QtCore.Qt.DescendingOrder if descending
+                                else QtCore.Qt.AscendingOrder)
 
     def selected_rows(self):
         return sorted({index.row() for index in self.table.selectionModel().selectedRows()})
@@ -240,7 +286,7 @@ class Panel(QtWidgets.QDockWidget):
                     errors.append(str(error))
         if done:
             self.save()
-            self.fill()
+            self.fill(unsorted=True)
         if not done and not errors:
             errors = ["Select faces (DXF) or bodies (STEP) first"]
         self.say("\n".join(errors) or f"{done} added or updated", error=bool(errors))
@@ -256,12 +302,15 @@ class Panel(QtWidgets.QDockWidget):
             _, added, skipped = core.build_config(self.doc, self.config)
         if added:
             self.save()
-        self.fill()
+        self.fill(unsorted=True)
         self.say("\n".join([f"{len(added)} added"] + [f"Skipped {text}" for text in skipped]))
 
-    def highlight(self, row):
-        """Select the face, or the body, of a row in the 3D view."""
-        item = self.config["items"][row]
+    def locate(self, item):
+        """Return (part, root, path): the part, and where it sits in the active document's tree.
+
+        `root` is the outermost container and `path` the sub-object path from it down to the
+        part, such as "Assembly008.Assembly009.Body023.". Part is None if its document is not open.
+        """
         source = self.doc
         if item.get("file"):
             path = core.item_file(self.doc, item)
@@ -269,19 +318,80 @@ class Panel(QtWidgets.QDockWidget):
                            if d.FileName and core._same_file(d.FileName, path)), None)
         obj = source.getObject(item["object"]) if source else None
         if obj is None:
+            return None, None, ""
+        parents = [p for p in obj.Parents if p[0].Document == self.doc]
+        # The shortest path: the part itself rather than a copy shown again through a link
+        parents.sort(key=lambda p: p[1].count("."))
+        root, path = parents[0] if parents else (obj, "")
+        return obj, root, path
+
+    def where(self, item):
+        """Tooltip of a row: the tree path of the part, from the top of the document."""
+        lines = []
+        obj, root, path = self.locate(item) if self.doc else (None, None, "")
+        if obj is not None:
+            chain = list(root.getSubObjectList(path))  # root first, down to the part
+            labels = [o.Label for o in chain]
+            if chain[-1] != obj:  # the path ends on a link to the part
+                labels.append(obj.Label)
+            lines.append(" › ".join(labels))
+            lines.append(f"{obj.Name} in {obj.Document.Label}")
+        else:
+            lines.append(f"{item['object']} ({item.get('label', '')}), document not open")
+        if item.get("file"):
+            lines.append(f"File: {item['file']}")
+        lines.append("Right-click: show in tree, zoom to part, STEP only / DXF")
+        return "\n".join(lines)
+
+    def highlight(self, row):
+        """Select the face, or the body, of a row in the 3D view. Return True if found."""
+        item = self.config["items"][row]
+        obj, root, path = self.locate(item)
+        if obj is None:
             self.say(f"{item.get('label')} is not in an open document")
-            return
+            return False
         face = item.get("face", "") if item["kind"] == "dxf" else ""
         if face == "auto":
             try:
                 face = core.largest_flat_face(core.own_shape(obj))
             except core.ExportError:
                 face = ""
-        # The outermost container, so that the part lights up where it is in the assembly
-        parents = [p for p in obj.Parents if p[0].Document == self.doc]
-        root, path = parents[0] if parents else (obj, "")
         Gui.Selection.clearSelection()
         Gui.Selection.addSelection(root.Document.Name, root.Name, path + face)
+        return True
+
+    def _context_menu(self, position):
+        row = self.table.rowAt(position.y())
+        if row < 0:
+            return
+        item = self.config["items"][row]
+        menu = QtWidgets.QMenu(self.table)
+        menu.addAction("Show in tree", lambda: self.show_in_tree(row))
+        menu.addAction("Zoom to part", lambda: self.zoom_to(row))
+        menu.addAction("Copy tree path", lambda: QtWidgets.QApplication.clipboard().setText(
+            self.where(item).splitlines()[0]))
+        menu.addSeparator()
+        rows = self.selected_rows() if row in self.selected_rows() else [row]
+        menu.addAction("STEP only (no DXF)", lambda: self.set_kind(rows, "step"))
+        menu.addAction("Laser part (DXF)", lambda: self.set_kind(rows, "dxf"))
+        menu.exec_(self.table.viewport().mapToGlobal(position))
+
+    def set_kind(self, rows, kind):
+        for row in rows:
+            core.set_kind(self.config["items"][row], kind)
+            self.results.pop(id(self.config["items"][row]), None)
+        self.save()
+        self.fill()
+        self.say(f"{len(rows)} row(s) set to {'STEP only' if kind == 'step' else 'DXF'}")
+
+    def show_in_tree(self, row):
+        """Select the part, then unfold and scroll the tree view down to it."""
+        if self.highlight(row):
+            Gui.runCommand("Std_TreeSelection", 0)
+
+    def zoom_to(self, row):
+        if self.highlight(row):
+            Gui.runCommand("Std_ViewFitSelection", 0)
 
     # --- Export ---
 

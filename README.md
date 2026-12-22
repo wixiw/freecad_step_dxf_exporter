@@ -33,6 +33,15 @@ all.
 
 To change the face of a part already listed, select the new face and click *Add selection* again.
 
+- **Where is this part?** Hover a name: the tooltip gives its path in the tree
+  (`Grorobo27 › Systeme bras gauche › Platine › Platine rail`). Right-click a row for
+  *Show in tree* (unfolds the tree down to the part), *Zoom to part* and *Copy tree path*.
+- **STEP only:** right-click a laser part and choose *STEP only (no DXF)*, for a flat part that
+  is 3D printed. *Laser part (DXF)* turns it back, with the same face. Works on several selected
+  rows at once, and auto-fill keeps the choice.
+- **Sort:** click the *Name*, *Kind*, *Thickness* or *Qty* header; click again to reverse. The
+  order is saved in the list.
+
 Auto-fill calls a body a plate when its volume is that of its largest flat face times its
 thickness, within 5 %. It has no thickness limit, so a thick straight block is listed as a DXF
 too: select the body in the 3D view and *Add selection* to turn it into a STEP.
