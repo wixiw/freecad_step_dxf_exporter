@@ -62,7 +62,9 @@ def scenario():
     bodies = []
     for label, size in (("Plate", (60, 40, 3)), ("Block", (30, 30, 30))):
         source = doc.addObject("Part::Feature", "Source")
-        source.Shape = Part.makeBox(*size).cut(Part.makeCylinder(5, 50, App.Vector(15, 15, 0)))
+        # The block's hole is blind, so that it is no plate
+        hole = App.Vector(15, 15, 0 if label == "Plate" else 10)
+        source.Shape = Part.makeBox(*size).cut(Part.makeCylinder(5, 50, hole))
         body = doc.addObject("PartDesign::Body", "Body")
         body.Label = label
         body.BaseFeature = source
@@ -145,6 +147,57 @@ def scenario():
     panel.sort_by(gui.NAME)
     panel.table.item(row("Zeta"), gui.NAME).setText("Block")
     check(names() == ["Block", "Plate"], f"back to name order {names()}")
+
+    block.Label = "Cube"
+    settle()
+    check(names() == ["Cube", "Plate"] and core.item_name(core.load_config(doc.FileName)["items"][0])
+          == "Cube", f"rename shown at once {names()}")
+    block.Label = "Block"
+    settle()
+
+    spare = doc.addObject("PartDesign::Body", "Body")
+    spare.Label = "Spare"
+    spare.BaseFeature = bodies[1].BaseFeature
+    inner.addObject(spare)
+    doc.recompute()
+    Gui.Selection.clearSelection()
+    Gui.Selection.addSelection(doc.Name, outer.Name, f"{inner.Name}.{spare.Name}.")
+    panel.table.item(row("Block"), gui.QUANTITY).setText("4")
+    panel.retarget(row("Block"))
+    item = panel.config["items"][row("Spare")]
+    check((item["object"], item["kind"], item["quantity"]) == (spare.Name, "step", 4),
+          f"row pointed at another part {item['object']}")
+    Gui.Selection.clearSelection()
+    Gui.Selection.addSelection(doc.Name, outer.Name, f"{inner.Name}.{block.Name}.")
+    panel.retarget(row("Spare"))
+
+    flat = doc.addObject("PartDesign::Body", "Body")
+    flat.Label = "Flat"
+    flat.BaseFeature = plate.BaseFeature
+    inner.addObject(flat)
+    doc.recompute()
+    Gui.Selection.clearSelection()
+    Gui.Selection.addSelection(doc.Name, outer.Name, f"{inner.Name}.{flat.Name}.")
+    panel.add_selection()
+    check(panel.config["items"][row("Flat")]["kind"] == "dxf", "plate body added by hand is a DXF")
+    panel.set_kind([row("Flat")], "step")
+    panel.add_selection()
+    check(panel.config["items"][row("Flat")]["kind"] == "step", "listed body left as it is")
+    panel.table.selectRow(row("Flat"))
+    panel.remove()
+    doc.removeObject(flat.Name)
+    panel.table.item(row("Block"), gui.QUANTITY).setText("1")
+    doc.removeObject(spare.Name)
+
+    panel.sort_by(gui.ON)
+    check(not any(i["enabled"] for i in panel.config["items"]), "On header unticks all")
+    panel.sort_by(gui.ON)
+    check(all(i["enabled"] for i in panel.config["items"]), "On header ticks all again")
+    panel.tick_all(False)
+    panel.tick_all(True, [row("Plate")])
+    check([i["enabled"] for i in core.load_config(doc.FileName)["items"]] == [False, True],
+          "tick only some rows, saved")
+    panel.tick_all(True)
 
     panel.limit.setValue(2)
     panel.limit.editingFinished.emit()

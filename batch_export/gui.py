@@ -89,6 +89,7 @@ class Panel(QtWidgets.QDockWidget):
         self.table.horizontalHeader().setSectionsClickable(True)
         self.table.horizontalHeader().sectionClicked.connect(self.sort_by)
         self.table.horizontalHeader().setToolTip(
+            "Click On to untick every row (or tick them all when none is ticked).\n"
             "Click Name, Kind, Thickness or Qty to sort the list; click again to reverse")
         self.table.itemChanged.connect(self._cell_changed)
         self.table.cellClicked.connect(lambda row, _column: self.highlight(row))
@@ -97,7 +98,8 @@ class Panel(QtWidgets.QDockWidget):
         layout.addWidget(self.table)
 
         edit = QtWidgets.QHBoxLayout()
-        self._button(edit, "Add selection", "Selected face: DXF. Selected body: STEP",
+        self._button(edit, "Add selection", "Selected face: DXF of that face. Selected body: "
+                     "DXF if it is a plate, STEP otherwise",
                      self.add_selection)
         self._button(edit, "Remove", "Remove the selected rows from the list", self.remove)
         self._button(edit, "Auto-fill from document", "Add every body not listed yet",
@@ -210,7 +212,13 @@ class Panel(QtWidgets.QDockWidget):
         return cell
 
     def sort_by(self, column):
-        """Sort the list by a column, name as tie-break; the choice is saved with the list."""
+        """Sort the list by a column, name as tie-break; the choice is saved with the list.
+
+        The "On" header ticks or unticks every row instead.
+        """
+        if column == ON and self.widget().isEnabled():
+            self.tick_all(not any(i.get("enabled", True) for i in self.config["items"]))
+            return
         if column not in SORT_COLUMNS or not self.widget().isEnabled():
             return
         field = SORT_COLUMNS[column]
@@ -218,6 +226,13 @@ class Panel(QtWidgets.QDockWidget):
         self.config["sort_descending"] = same and not self.config["sort_descending"]
         self.config["sort_by"] = field
         self.resort()
+
+    def tick_all(self, enabled, rows=None):
+        """Tick, or untick, every row, or the given ones."""
+        for row in range(len(self.config["items"])) if rows is None else rows:
+            self.config["items"][row]["enabled"] = enabled
+        self.save()
+        self.fill()
 
     def resort(self):
         core.sort_items(self.config)
@@ -311,8 +326,16 @@ class Panel(QtWidgets.QDockWidget):
             for subname in selection.SubElementNames or ("",):
                 try:
                     part, face = core.resolve_selection(selection.Object, subname)
-                    item = core.make_item(self.doc, part, face, None if face else "step",
-                                          self.config["plates_also_step"])
+                    listed = [i for i in self.config["items"] if core.item_is(self.doc, i, part)]
+                    if listed and not face:
+                        # Keep the row as it is: it may have been set to STEP only by hand
+                        errors.append(f"{part.Label} is already listed: select one of its faces "
+                                      "to change the outline, or right-click its row")
+                        continue
+                    # A face: DXF of that face. A body: plate or not, as auto-fill decides.
+                    item = core.make_item(self.doc, part, face,
+                                          plates_also_step=self.config["plates_also_step"],
+                                          max_thickness=self.config["max_laser_thickness"])
                     core.add_item(self.config, item)
                     done += 1
                     limit = self.config["max_laser_thickness"]
@@ -324,7 +347,7 @@ class Panel(QtWidgets.QDockWidget):
         if done:
             self.resort()
         if not done and not errors:
-            errors = ["Select faces (DXF) or bodies (STEP) first"]
+            errors = ["Select bodies, or faces (DXF), first"]
         self.say("\n".join(errors) or f"{done} added or updated", error=bool(errors))
 
     def remove(self):
@@ -375,7 +398,8 @@ class Panel(QtWidgets.QDockWidget):
             lines.append(f"{item['object']} ({item.get('label', '')}), document not open")
         if item.get("file"):
             lines.append(f"File: {item['file']}")
-        lines.append("Right-click: show in tree, zoom to part, STEP only / DXF")
+        lines.append("Right-click: show in tree, zoom to part, point at the selected part, "
+                     "STEP only / DXF")
         return "\n".join(lines)
 
     def highlight(self, row):
@@ -405,8 +429,15 @@ class Panel(QtWidgets.QDockWidget):
         menu.addAction("Zoom to part", lambda: self.zoom_to(row))
         menu.addAction("Copy tree path", lambda: QtWidgets.QApplication.clipboard().setText(
             self.where(item).splitlines()[0]))
+        menu.addAction("Point at the selected part", lambda: self.retarget(row))
         menu.addSeparator()
         rows = self.selected_rows() if row in self.selected_rows() else [row]
+        menu.addAction("Tick these rows", lambda: self.tick_all(True, rows))
+        menu.addAction("Untick these rows", lambda: self.tick_all(False, rows))
+        menu.addAction("Tick only these rows", lambda: (self.tick_all(False),
+                                                        self.tick_all(True, rows)))
+        menu.addAction("Untick all", lambda: self.tick_all(False))
+        menu.addSeparator()
         menu.addAction("STEP only (no DXF)", lambda: self.set_kind(rows, "step"))
         menu.addAction("Laser part (DXF)", lambda: self.set_kind(rows, "dxf"))
         menu.exec_(self.table.viewport().mapToGlobal(position))
@@ -424,6 +455,40 @@ class Panel(QtWidgets.QDockWidget):
                     self.say(f"{item.get('label')}: {error}", error=True)
         self.resort()
         self.say(f"{len(rows)} row(s) set to {'STEP only' if kind == 'step' else 'DXF'}")
+
+    def retarget(self, row):
+        """Point a row at the part, or face, selected in the 3D view or the tree."""
+        picked = [(s.Object, name) for s in Gui.Selection.getSelectionEx("", 0)
+                  for name in (s.SubElementNames or ("",))]
+        if len(picked) != 1:
+            self.say("Select one part, or one face of it, first", error=True)
+            return
+        item = self.config["items"][row]
+        try:
+            part, face = core.resolve_selection(*picked[0])
+            core.retarget(self.doc, self.config, item, part, face)
+        except core.ExportError as error:
+            self.say(str(error), error=True)
+            return
+        self.results.pop(id(item), None)
+        self.resort()
+        self.say(f"Row now points at {part.Label}" + (f", {face}" if face else ""))
+
+    def label_changed(self, doc_name, obj_name):
+        """A part was renamed in the tree: show it at once, and keep the list in order."""
+        doc = App.listDocuments().get(doc_name)
+        obj = doc.getObject(obj_name) if doc else None
+        if obj is None or self.doc is None or not self.widget().isEnabled():
+            return
+        changed = False
+        for item in self.config["items"]:
+            if core.item_is(self.doc, item, obj) and item.get("label") != obj.Label:
+                item["label"] = obj.Label
+                if item.get("name") == obj.Label:
+                    item.pop("name")
+                changed = True
+        if changed:
+            self.resort()
 
     def show_in_tree(self, row):
         """Select the part, then unfold and scroll the tree view down to it."""
@@ -515,6 +580,11 @@ class _DocumentObserver:
     def slotDeletedDocument(self, _doc):
         self._later()
 
+    def slotChangedObject(self, obj, prop):
+        if prop == "Label" and _panel is not None and not _panel.busy:
+            names = (obj.Document.Name, obj.Name)
+            QtCore.QTimer.singleShot(0, lambda: _panel.label_changed(*names))
+
     def slotFinishSaveDocument(self, doc, _path):
         # A first save, or "save as", changes which sidecar file goes with the document
         if _panel is not None and not _panel.busy and doc.Name == _panel.doc_name:
@@ -565,7 +635,8 @@ COMMANDS = {
         "Batch export panel", "Show or hide the list of the parts to export",
         "Std_Export", _toggle_panel, needs_document=False),
     "BatchExport_AddSelection": _Command(
-        "Add selection to batch export", "Selected face: DXF. Selected body: STEP",
+        "Add selection to batch export",
+        "Selected face: DXF of that face. Selected body: DXF if it is a plate, STEP otherwise",
         "list-add", _in_panel(Panel.add_selection)),
     "BatchExport_ExportAll": _Command(
         "Batch export all", "Export every part of the list",

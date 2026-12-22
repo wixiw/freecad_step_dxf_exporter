@@ -350,6 +350,23 @@ class TestExport(unittest.TestCase):
         self.assertEqual(len(config["items"]), 1)
         self.assertEqual(self.export(config)[0].files, [self.path("laser", "Plate_ep3.dxf")])
 
+    def test_retarget_keeps_the_user_choices(self):
+        old = self.add_body("Old", plate())
+        config, _, _ = core.build_config(self.doc)
+        item = config["items"][0]
+        item.update(quantity=3, name="Side")
+        core.set_step_of_plate(item, True)
+        new = self.add_body("New", plate(holes=((12, 25), (50, 30))))
+        core.retarget(self.doc, config, item, new)
+        self.assertEqual((item["object"], item["label"], item["face"]), (new.Name, "New", "auto"))
+        self.assertEqual((item["quantity"], item["name"], item["formats"]), (3, "Side", ["dxf", "step"]))
+        self.check_plate(self.export(config)[0].files[0], holes=2)
+        core.add_item(config, core.make_item(self.doc, old, kind="step"))
+        with self.assertRaises(core.ExportError):
+            core.retarget(self.doc, config, config["items"][1], new)
+        self.assertTrue(core.item_is(self.doc, item, new))
+        self.assertFalse(core.item_is(self.doc, item, old))
+
     def test_sorted_by_name_by_default(self):
         for label in ("coin 10", "Coin 2", "Arm"):
             self.add_body(label, block())

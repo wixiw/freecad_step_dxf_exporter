@@ -26,7 +26,9 @@ all.
 
 ![Batch Export panel](docs/panel.png)
 
-1. Select a face and click *Add selection*: it becomes a DXF. Select a body: it becomes a STEP.
+1. Select a body and click *Add selection*: a plate becomes a DXF of its largest flat face,
+   anything else a STEP (the same test as auto-fill). Select a face instead to choose the
+   outline: it becomes a DXF of that face. A body already listed is left as it is.
    *Auto-fill from document* lists every PartDesign body and guesses which ones are plates.
 2. Check the list. Clicking a row highlights the part. Name and quantity can be edited.
 3. *Export all*, or *Export selected rows*.
@@ -36,9 +38,16 @@ To change the face of a part already listed, select the new face and click *Add 
 - **Where is this part?** Hover a name: the tooltip gives its path in the tree
   (`Grorobo27 › Systeme bras gauche › Platine › Platine rail`). Right-click a row for
   *Show in tree* (unfolds the tree down to the part), *Zoom to part* and *Copy tree path*.
+- **Renamed part:** the row follows at once; the files get the new name at the next export (the
+  old ones stay unless you clean). A name typed in the *Name* column is kept.
+- **Part rebuilt or moved to another document:** its row is in error. Select the new part, or
+  one of its faces, then right-click the row, *Point at the selected part*. On/off, quantity,
+  name and STEP choice are kept.
 - **STEP only:** right-click a laser part and choose *STEP only (no DXF)*, for a flat part that
   is 3D printed. *Laser part (DXF)* turns it back, with the same face. Works on several selected
   rows at once, and auto-fill keeps the choice.
+- **Tick or untick many rows:** click the *On* header to untick every row (or tick them all when
+  none is ticked). Right-click selected rows to tick or untick them, or to tick only them.
 - **Sort:** the list is sorted by name ("Coin 2" before "Coin 10"), new parts included. Click
   the *Name*, *Kind*, *Thickness* or *Qty* header to sort by it; click again to reverse. The
   choice is saved in the list.

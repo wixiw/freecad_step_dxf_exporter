@@ -538,6 +538,39 @@ def resolve_selection(root, subname):
     return part, element
 
 
+def item_is(doc, item, obj):
+    """True if the item stands for this object."""
+    if item["object"] != obj.Name:
+        return False
+    if not item.get("file"):
+        return obj.Document == doc
+    return bool(obj.Document.FileName) and _same_file(item_file(doc, item), obj.Document.FileName)
+
+
+def retarget(doc, config, item, part, face=None):
+    """Point an item at another part (a part rebuilt, or moved to another document).
+
+    What the user chose is kept: on, quantity, own name, laser or STEP and extra formats. The face
+    is the one given, else the old item's laser part gets the largest flat face.
+    """
+    others = [i for i in config["items"] if i is not item and item_is(doc, i, part)]
+    if others:
+        raise ExportError(f"{part.Label} is already in the list")
+    if face or item["kind"] == "dxf":
+        new = make_item(doc, part, face or "auto", plates_also_step="step" in item_formats(item))
+    else:
+        new = make_item(doc, part, kind="step")
+        new["formats"] = item_formats(item)
+    for key in ("quantity", "enabled", "name"):
+        if key in item:
+            new[key] = item[key]
+    if new["kind"] == "dxf" and item["kind"] == "dxf" and item.get("formats"):
+        new["formats"] = item["formats"]
+    item.clear()
+    item.update(new)
+    return item
+
+
 def add_item(config, item):
     """Add an item, or point the one already listed for this part at the new face or kind."""
     for old in config["items"]:
