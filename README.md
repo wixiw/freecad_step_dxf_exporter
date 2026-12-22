@@ -39,12 +39,20 @@ To change the face of a part already listed, select the new face and click *Add 
 - **STEP only:** right-click a laser part and choose *STEP only (no DXF)*, for a flat part that
   is 3D printed. *Laser part (DXF)* turns it back, with the same face. Works on several selected
   rows at once, and auto-fill keeps the choice.
-- **Sort:** click the *Name*, *Kind*, *Thickness* or *Qty* header; click again to reverse. The
-  order is saved in the list.
+- **Sort:** the list is sorted by name ("Coin 2" before "Coin 10"), new parts included. Click
+  the *Name*, *Kind*, *Thickness* or *Qty* header to sort by it; click again to reverse. The
+  choice is saved in the list.
+- **Max laser thickness:** auto-fill lists thicker plates as STEP. Laser parts above it show their
+  thickness in orange and export with the status *too thick* (the DXF is still written).
+  *Thicker parts to STEP* switches them all to STEP only. 0 means no limit.
+- **Clean output folder before Export all:** first deletes the `.dxf`, `.step`, `.stl` and `.3mf`
+  files in the `laser` and `impression` subfolders, at any depth, after asking. Other files are
+  left alone. It is never remembered: unchecked when the panel opens and after each export. It
+  does nothing with *Export selected rows*, and is refused when the output folder is the
+  document's folder or one above it.
 
 Auto-fill calls a body a plate when its volume is that of its largest flat face times its
-thickness, within 5 %. It has no thickness limit, so a thick straight block is listed as a DXF
-too: select the body in the 3D view and *Add selection* to turn it into a STEP.
+thickness, within 5 %, and the thickness is within the laser limit if one is set.
 
 ## Use the command line
 
@@ -55,7 +63,9 @@ batch_export.cmd list   robot.FCStd
 ```
 
 `init` adds the bodies not listed yet and keeps the others. Its options are `--linked`, to include
-the bodies of linked documents, and `--plates-also-step`. `export` returns 1 if an item failed.
+the bodies of linked documents, `--plates-also-step` and `--max-laser-thickness MM`. `export
+--clean` cleans the output subfolders first, as the panel does. `export` returns 1 if an item
+failed.
 Set `FREECADCMD` to choose which `freecadcmd` runs.
 
 ## Files
@@ -69,6 +79,9 @@ Set `FREECADCMD` to choose which `freecadcmd` runs.
   "dxf_subdir": "laser",
   "step_subdir": "impression",
   "plates_also_step": false,
+  "max_laser_thickness": 6,
+  "sort_by": "name",
+  "sort_descending": false,
   "items": [
     {"object": "Body023", "label": "Rail plate", "kind": "dxf", "face": "Face12",
      "face_hint": {"normal": [0, 0, 1], "area": 4210.5, "center": [12.0, 40.0, 3.0]},
@@ -84,6 +97,8 @@ Set `FREECADCMD` to choose which `freecadcmd` runs.
 | Key | Meaning |
 | --- | --- |
 | `output_dir` | Relative to the document, or absolute |
+| `max_laser_thickness` | In mm, or `null` for no limit |
+| `sort_by`, `sort_descending` | Order of the list: `name`, `kind`, `thickness` or `quantity` |
 | `object`, `file` | Internal name of the part; the document it lives in, when it is another one |
 | `label`, `name` | Label, refreshed at each export; optional file name to use instead |
 | `face` | A face, or `auto` for the largest flat one |

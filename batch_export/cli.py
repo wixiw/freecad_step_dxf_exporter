@@ -31,6 +31,10 @@ def init(doc, options):
     config = core.load_config(doc.FileName)
     if options.plates_also_step:
         config["plates_also_step"] = True
+    if options.max_laser_thickness is not None:
+        if options.max_laser_thickness <= 0:
+            raise core.ExportError("--max-laser-thickness must be more than 0")
+        config["max_laser_thickness"] = options.max_laser_thickness
     config, added, skipped = core.build_config(doc, config, options.linked)
     for item in added:
         print("added  ", describe(item))
@@ -51,9 +55,13 @@ def _existing_config(doc_path):
     return core.load_config(doc_path)
 
 
-def export(doc, _options):
+def export(doc, options):
     config = _existing_config(doc.FileName)
-    results = core.export_all(doc, config)
+    clean = options.clean
+    if clean:
+        for path in core.files_to_clean(doc, config):
+            print("delete ", path)
+    results = core.export_all(doc, config, clean=clean)
     core.save_config(doc.FileName, config)
     for result in results:
         print(describe(result.item), "|", result)
@@ -81,11 +89,17 @@ def parse(arguments):
         command = commands.add_parser(name, help=text)
         command.set_defaults(function=function)
         command.add_argument("file", help="the .FCStd document")
+        if name == "export":
+            command.add_argument("--clean", action="store_true",
+                                 help="first delete the old .dxf/.step/.stl/.3mf of the output "
+                                      "subfolders")
         if name == "init":
             command.add_argument("--linked", action="store_true",
                                  help="also list the bodies of the linked documents")
             command.add_argument("--plates-also-step", action="store_true",
                                  help="also export the STEP of the plates")
+            command.add_argument("--max-laser-thickness", type=float, metavar="MM",
+                                 help="plates thicker than this are listed as STEP")
     return parser.parse_args(arguments)
 
 

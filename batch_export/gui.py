@@ -3,7 +3,6 @@
 """Dock panel, commands, and the "Batch Export" toolbar and menu shown in every workbench."""
 
 import os
-import re
 
 import FreeCAD as App
 import FreeCADGui as Gui
@@ -13,27 +12,13 @@ from batch_export import core
 
 COLUMNS = ("On", "Name", "Kind", "Face", "Thickness", "Qty", "STEP", "Status")
 ON, NAME, KIND, FACE, THICKNESS, QUANTITY, STEP, STATUS = range(len(COLUMNS))
-STATUS_COLORS = {core.OK: "#2e7d32", core.REMATCHED: "#b26a00", core.ERROR: "#c62828"}
+STATUS_COLORS = {core.OK: "#2e7d32", core.REMATCHED: "#b26a00", core.TOO_THICK: "#b26a00",
+                 core.ERROR: "#c62828"}
 
 _panel = None
 
 
-def _name(item):
-    return item.get("name") or item.get("label", "")
-
-
-def _natural(text):
-    """Sort key putting "Coin 2" before "Coin 10", case ignored."""
-    return [(0, int(part), "") if part.isdigit() else (1, 0, part.casefold())
-            for part in re.split(r"(\d+)", text) if part]
-
-
-SORT_KEYS = {
-    NAME: lambda item: 0,
-    KIND: lambda item: item["kind"],
-    THICKNESS: lambda item: (item.get("thickness") is None, item.get("thickness") or 0),
-    QUANTITY: lambda item: item.get("quantity", 1),
-}
+SORT_COLUMNS = {NAME: "name", KIND: "kind", THICKNESS: "thickness", QUANTITY: "quantity"}
 
 
 class Panel(QtWidgets.QDockWidget):
@@ -73,6 +58,28 @@ class Panel(QtWidgets.QDockWidget):
                      self.apply_plates)
         layout.addLayout(plates)
 
+        limit = QtWidgets.QHBoxLayout()
+        limit.addWidget(QtWidgets.QLabel("Max laser thickness"))
+        self.limit = QtWidgets.QDoubleSpinBox()
+        self.limit.setRange(0, 1000)
+        self.limit.setDecimals(1)
+        self.limit.setSuffix(" mm")
+        self.limit.setSpecialValueText("no limit")
+        self.limit.setToolTip("Auto-fill lists thicker plates as STEP; laser parts above it are "
+                              "shown in orange. 0: no limit")
+        self.limit.editingFinished.connect(self._limit_edited)
+        limit.addWidget(self.limit)
+        limit.addStretch()
+        self._button(limit, "Thicker parts to STEP", "Set every laser part above the limit to "
+                     "STEP only", self.thick_to_step)
+        layout.addLayout(limit)
+
+        self.clean = QtWidgets.QCheckBox("Clean output folder before Export all")
+        self.clean.setToolTip("Delete the old .dxf, .step, .stl and .3mf of the laser and printing "
+                              "subfolders first, after asking. Never with Export selected rows.\n"
+                              "Not remembered: unchecked again after each export")
+        layout.addWidget(self.clean)
+
         self.table = QtWidgets.QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.verticalHeader().hide()
@@ -83,7 +90,6 @@ class Panel(QtWidgets.QDockWidget):
         self.table.horizontalHeader().sectionClicked.connect(self.sort_by)
         self.table.horizontalHeader().setToolTip(
             "Click Name, Kind, Thickness or Qty to sort the list; click again to reverse")
-        self._sorted = None  # (column, descending) of the last sort
         self.table.itemChanged.connect(self._cell_changed)
         self.table.cellClicked.connect(lambda row, _column: self.highlight(row))
         self.table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
@@ -131,17 +137,19 @@ class Panel(QtWidgets.QDockWidget):
         doc = App.ActiveDocument
         self.doc_name = doc.Name if doc else None
         self.config, self.results = core.new_config(), {}
+        self.clean.setChecked(False)
         usable = False
         try:
             if doc:
                 self.config = core.load_config(doc.FileName)
+                core.sort_items(self.config)  # saved with the next change
                 usable = True
             self.say("" if doc else "No document open")
         except core.ExportError as error:
             self.say(str(error))
         # A list that could not be read must not be edited: saving it would lose the file.
         self.widget().setEnabled(usable)
-        self.fill(unsorted=True)
+        self.fill()
 
     def save(self):
         try:
@@ -149,13 +157,16 @@ class Panel(QtWidgets.QDockWidget):
         except OSError as error:
             self.say(f"List not saved: {error}", error=True)
 
-    def fill(self, unsorted=False):
-        if unsorted:  # rows added or another document: the list is no longer in sort order
-            self._sorted = None
-            self.table.horizontalHeader().setSortIndicatorShown(False)
+    def fill(self):
         self.table.blockSignals(True)
+        column = next((c for c, f in SORT_COLUMNS.items() if f == self.config["sort_by"]), NAME)
+        header = self.table.horizontalHeader()
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(column, QtCore.Qt.DescendingOrder
+                                if self.config["sort_descending"] else QtCore.Qt.AscendingOrder)
         self.folder.setText(self.config["output_dir"])
         self.plates.setChecked(bool(self.config["plates_also_step"]))
+        self.limit.setValue(self.config["max_laser_thickness"] or 0)
         self.table.setRowCount(len(self.config["items"]))
         for row, item in enumerate(self.config["items"]):
             self._fill_row(row, item)
@@ -171,7 +182,11 @@ class Panel(QtWidgets.QDockWidget):
         self._cell(row, KIND, item["kind"].upper()).setToolTip(
             "Right-click: STEP only (no DXF), or laser part (DXF)")
         self._cell(row, FACE, item.get("face", "auto") if dxf else "")
-        self._cell(row, THICKNESS, "" if thickness is None else f"{thickness:g}")
+        thick = self._cell(row, THICKNESS, "" if thickness is None else f"{thickness:g}")
+        limit = self.config["max_laser_thickness"]
+        if core.too_thick(thickness, limit):
+            thick.setForeground(QtGui.QBrush(QtGui.QColor(STATUS_COLORS[core.TOO_THICK])))
+            thick.setToolTip(f"Above the laser limit of {limit:g} mm: right-click, STEP only")
         self._cell(row, QUANTITY, str(item.get("quantity", 1)), editable=True)
         also_step = "step" in (item.get("formats") or [item["kind"]])
         self._cell(row, STEP, checked=also_step, enabled=dxf)
@@ -195,20 +210,19 @@ class Panel(QtWidgets.QDockWidget):
         return cell
 
     def sort_by(self, column):
-        """Sort the list by a column, name as tie-break; the new order is saved with the list."""
-        if column not in SORT_KEYS or not self.widget().isEnabled():
+        """Sort the list by a column, name as tie-break; the choice is saved with the list."""
+        if column not in SORT_COLUMNS or not self.widget().isEnabled():
             return
-        descending = self._sorted == (column, False)
-        key = SORT_KEYS[column]
-        self.config["items"].sort(key=lambda item: (key(item), _natural(_name(item))),
-                                  reverse=descending)
-        self._sorted = (column, descending)
+        field = SORT_COLUMNS[column]
+        same = self.config["sort_by"] == field
+        self.config["sort_descending"] = same and not self.config["sort_descending"]
+        self.config["sort_by"] = field
+        self.resort()
+
+    def resort(self):
+        core.sort_items(self.config)
         self.save()
         self.fill()
-        header = self.table.horizontalHeader()
-        header.setSortIndicatorShown(True)
-        header.setSortIndicator(column, QtCore.Qt.DescendingOrder if descending
-                                else QtCore.Qt.AscendingOrder)
 
     def selected_rows(self):
         return sorted({index.row() for index in self.table.selectionModel().selectedRows()})
@@ -230,8 +244,7 @@ class Panel(QtWidgets.QDockWidget):
                 item.pop("name", None)
         elif cell.column() == QUANTITY and text.isdecimal() and int(text) > 0:
             item["quantity"] = int(text)
-        self.save()
-        self.fill()
+        self.resort()
 
     def _folder_edited(self):
         text = self.folder.text().strip() or core.CONFIG_DEFAULTS["output_dir"]
@@ -243,6 +256,26 @@ class Panel(QtWidgets.QDockWidget):
     def _plates_clicked(self, checked):
         self.config["plates_also_step"] = bool(checked)
         self.save()
+
+    def _limit_edited(self):
+        value = round(self.limit.value(), 3) or None
+        if self.doc and value != self.config["max_laser_thickness"]:
+            self.config["max_laser_thickness"] = value
+            self.save()
+            self.fill()
+
+    def thick_to_step(self):
+        limit = self.config["max_laser_thickness"]
+        rows = [row for row, item in enumerate(self.config["items"])
+                if item["kind"] == "dxf" and core.too_thick(item.get("thickness"), limit)]
+        if rows:
+            self.set_kind(rows, "step")
+        else:
+            self.say("No laser part above the limit" if limit else "Set a limit first")
+
+    def confirm(self, text):
+        answer = QtWidgets.QMessageBox.question(self, "Batch Export", text)
+        return answer == QtWidgets.QMessageBox.Yes
 
     def apply_plates(self):
         for item in self.config["items"]:
@@ -282,11 +315,14 @@ class Panel(QtWidgets.QDockWidget):
                                           self.config["plates_also_step"])
                     core.add_item(self.config, item)
                     done += 1
+                    limit = self.config["max_laser_thickness"]
+                    if face and core.too_thick(item.get("thickness"), limit):
+                        errors.append(f"{part.Label} is {item['thickness']:g} mm thick, above "
+                                      f"the laser limit of {limit:g} mm: added as DXF all the same")
                 except core.ExportError as error:
                     errors.append(str(error))
         if done:
-            self.save()
-            self.fill(unsorted=True)
+            self.resort()
         if not done and not errors:
             errors = ["Select faces (DXF) or bodies (STEP) first"]
         self.say("\n".join(errors) or f"{done} added or updated", error=bool(errors))
@@ -301,8 +337,7 @@ class Panel(QtWidgets.QDockWidget):
         with _Busy(self):
             _, added, skipped = core.build_config(self.doc, self.config)
         if added:
-            self.save()
-        self.fill(unsorted=True)
+            self.resort()
         self.say("\n".join([f"{len(added)} added"] + [f"Skipped {text}" for text in skipped]))
 
     def locate(self, item):
@@ -378,10 +413,16 @@ class Panel(QtWidgets.QDockWidget):
 
     def set_kind(self, rows, kind):
         for row in rows:
-            core.set_kind(self.config["items"][row], kind)
-            self.results.pop(id(self.config["items"][row]), None)
-        self.save()
-        self.fill()
+            item = self.config["items"][row]
+            core.set_kind(item, kind)
+            self.results.pop(id(item), None)
+            obj = self.locate(item)[0]
+            if kind == "dxf" and obj is not None:
+                try:  # measure now, for the thickness column and the laser limit
+                    core.set_face(item, core.own_shape(obj), item["face"])
+                except core.ExportError as error:
+                    self.say(f"{item.get('label')}: {error}", error=True)
+        self.resort()
         self.say(f"{len(rows)} row(s) set to {'STEP only' if kind == 'step' else 'DXF'}")
 
     def show_in_tree(self, row):
@@ -396,7 +437,19 @@ class Panel(QtWidgets.QDockWidget):
     # --- Export ---
 
     def export_all(self):
-        self._export(None)
+        clean = self.clean.isChecked()
+        if clean:
+            try:
+                files = core.files_to_clean(self.doc, self.config)
+            except core.ExportError as error:
+                self.say(str(error), error=True)
+                return
+            folder = core.output_dir(self.doc, self.config)
+            if files and not self.confirm(f"Delete {len(files)} exported file(s) in {folder} "
+                                          "before exporting?"):
+                self.say("Export cancelled")
+                return
+        self._export(None, clean)
 
     def export_selected(self):
         rows = self.selected_rows()
@@ -405,16 +458,16 @@ class Panel(QtWidgets.QDockWidget):
         else:
             self.say("Select the rows to export first")
 
-    def _export(self, items):
+    def _export(self, items, clean=False):
         try:
             with _Busy(self):
-                results = core.export_all(self.doc, self.config, items, self._progress)
+                results = core.export_all(self.doc, self.config, items, self._progress, clean)
+            self.clean.setChecked(False)  # one export at a time: never left armed
         except core.ExportError as error:
             self.say(str(error), error=True)
             return
-        self.save()
         self.results.update({id(result.item): result for result in results})
-        self.fill()
+        self.resort()  # labels and thicknesses were refreshed
         errors = [r for r in results if r.status == core.ERROR]
         for result in errors:
             App.Console.PrintError(f"Batch Export: {result.item.get('label')}: {result.message}\n")

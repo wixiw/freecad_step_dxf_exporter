@@ -23,6 +23,9 @@ CONFIG_DEFAULTS = {
     "dxf_subdir": "laser",
     "step_subdir": "impression",
     "plates_also_step": False,
+    "max_laser_thickness": None,  # mm; None: no limit
+    "sort_by": "name",  # order of the list: name, kind, thickness or quantity
+    "sort_descending": False,
     "items": [],
 }
 FORMATS = ("dxf", "step", "stl", "3mf")
@@ -38,6 +41,7 @@ EDITED_CENTER_TOLERANCE = 0.10  # relative to the square root of the area
 
 OK = "ok"
 REMATCHED = "face re-matched"
+TOO_THICK = "too thick"
 ERROR = "error"
 
 
@@ -59,6 +63,32 @@ class Result:
 
 
 # --- Configuration ----------------------------------------------------------------------------
+
+
+def item_name(item):
+    return item.get("name") or item.get("label", "")
+
+
+def natural_key(text):
+    """Sort key putting "Coin 2" before "Coin 10", case ignored."""
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part.casefold())
+            for part in re.split(r"(\d+)", text) if part]
+
+
+SORT_FIELDS = {
+    "name": lambda item: 0,
+    "kind": lambda item: item["kind"],
+    "thickness": lambda item: (item["kind"] != "dxf" or item.get("thickness") is None,
+                               item.get("thickness") or 0),
+    "quantity": lambda item: item.get("quantity", 1),
+}
+
+
+def sort_items(config):
+    """Put the items in the order the list asks for, the name breaking ties."""
+    key = SORT_FIELDS.get(config.get("sort_by"), SORT_FIELDS["name"])
+    config["items"].sort(key=lambda item: (key(item), natural_key(item_name(item))),
+                         reverse=bool(config.get("sort_descending")))
 
 
 def config_path(doc_path):
@@ -87,6 +117,10 @@ def load_config(doc_path):
     if stored.get("version", CONFIG_VERSION) != CONFIG_VERSION:
         raise ExportError(f"{path} has unsupported version {stored['version']}")
     config.update(stored)
+    limit = config["max_laser_thickness"]
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, (int, float))
+                              or limit <= 0):
+        raise ExportError(f"{path}: \"max_laser_thickness\" must be a number of mm, or null")
     for item in config["items"]:
         if not isinstance(item, dict) or "object" not in item:
             raise ExportError(f"{path}: every item needs an \"object\"")
@@ -142,7 +176,6 @@ def set_kind(item, kind):
         return
     item["kind"] = kind
     if kind == "step":
-        item.pop("thickness", None)
         item["formats"] = ["step"]
     else:
         item.setdefault("face", "auto")
@@ -413,29 +446,42 @@ def export_mesh(shape, label, path):
 # --- Building the list ------------------------------------------------------------------------
 
 
-def classify(shape):
-    """Return ("dxf", face name) for a flat plate, ("step", None) for anything else."""
+def too_thick(thickness, limit):
+    """True if a plate of this thickness cannot be laser cut, `limit` (mm) being None or > 0."""
+    return limit is not None and thickness is not None and thickness > limit + LINEAR_TOLERANCE
+
+
+def classify(shape, max_thickness=None):
+    """Return ("dxf", face name) for a flat plate, ("step", None) for anything else.
+
+    A plate thicker than `max_thickness` (mm) is not laser cut: it is a STEP too.
+    """
     if len(shape.Solids) == 1:
         try:
             name = largest_flat_face(shape)
         except ExportError:
             return "step", None
         face = get_face(shape, name)
-        volume = face.Area * measure_thickness(shape, face)
-        if volume > 0 and abs(shape.Volume - volume) <= PLATE_VOLUME_TOLERANCE * volume:
+        thickness = measure_thickness(shape, face)
+        volume = face.Area * thickness
+        if (volume > 0 and abs(shape.Volume - volume) <= PLATE_VOLUME_TOLERANCE * volume
+                and not too_thick(thickness, max_thickness)):
             return "dxf", name
     return "step", None
 
 
-def make_item(doc, obj, face_name=None, kind=None, plates_also_step=False):
-    """New item for an object: DXF of the given face, or classified when nothing is given."""
+def make_item(doc, obj, face_name=None, kind=None, plates_also_step=False, max_thickness=None):
+    """New item for an object: DXF of the given face, or classified when nothing is given.
+
+    A face given explicitly is kept even when the part is thicker than `max_thickness`.
+    """
     shape = own_shape(obj)
     if not shape.Solids:
         raise ExportError(f"{obj.Label} is not a solid")
     if face_name:
         kind = "dxf"
     elif kind is None:
-        kind, face_name = classify(shape)
+        kind, face_name = classify(shape, max_thickness)
     item = {}
     file = relative_file(doc, obj.Document)
     if file:
@@ -537,13 +583,15 @@ def build_config(doc, config=None, linked=False):
                 if key in known:
                     continue
                 try:
-                    item = make_item(doc, obj, plates_also_step=config["plates_also_step"])
+                    item = make_item(doc, obj, plates_also_step=config["plates_also_step"],
+                                     max_thickness=config["max_laser_thickness"])
                 except ExportError as error:
                     skipped.append(f"{obj.Name} ({obj.Label}): {error}")
                     continue
                 known.add(key)
                 added.append(item)
     config["items"].extend(added)
+    sort_items(config)
     return config, added, skipped
 
 
@@ -562,6 +610,43 @@ def output_dir(doc, config):
     return os.path.normpath(
         os.path.join(os.path.dirname(os.path.abspath(doc.FileName)), config["output_dir"])
     )
+
+
+def files_to_clean(doc, config):
+    """Exported files a clean would delete: every .dxf, .step, .stl and .3mf found, at any depth,
+    in the laser and printing subfolders of the output folder. Nothing else is touched.
+
+    Refused when the output folder is the document's folder or one above it, where a clean
+    would reach files that are not exports.
+    """
+    root = output_dir(doc, config)
+    home = os.path.dirname(os.path.abspath(doc.FileName))
+    norm = os.path.normcase
+    if norm(home) == norm(root) or norm(home).startswith(norm(root).rstrip(os.sep) + os.sep) \
+            or os.path.dirname(root) == root:
+        raise ExportError(f"Will not clean {root}: it holds the document. "
+                          "Choose an output folder of its own")
+    found = []
+    folders = {os.path.normpath(os.path.join(root, config[k])) for k in ("dxf_subdir", "step_subdir")}
+    for folder in sorted(folders):
+        for current, _, names in os.walk(folder):
+            found += [os.path.join(current, name) for name in sorted(names)
+                      if os.path.splitext(name)[1].lower().lstrip(".") in FORMATS]
+    return found
+
+
+def clean_output(doc, config):
+    """Delete the files given by files_to_clean, then the folders left empty. Return the files."""
+    files = files_to_clean(doc, config)
+    for path in files:
+        os.remove(path)
+    root = output_dir(doc, config)
+    for folder in {os.path.dirname(path) for path in files}:
+        while os.path.normcase(folder) != os.path.normcase(root) and os.path.isdir(folder) \
+                and not os.listdir(folder):
+            os.rmdir(folder)
+            folder = os.path.dirname(folder)
+    return files
 
 
 def base_name(item):
@@ -625,17 +710,24 @@ def _attempt(function, *arguments):
         return None, f"{type(error).__name__}: {error}"
 
 
-def export_all(doc, config, items=None, progress=None):
+def export_all(doc, config, items=None, progress=None, clean=False):
     """Export the enabled items, or exactly `items` when given. Return one Result per item.
+
+    `clean`: delete the old exported files first (see files_to_clean); only with every item,
+    since exporting a few rows must not take away the files of the others.
 
     Labels, thicknesses and re-matched faces are refreshed in `config`; the caller saves it.
     `progress(done, total)` is called after each item is written.
     """
     if not doc.FileName:
         raise ExportError("Save the document first")
+    if clean and items is not None:
+        raise ExportError("A clean goes only with an export of the whole list")
     if items is None:
         items = [item for item in config["items"] if item.get("enabled", True)]
     root = output_dir(doc, config)
+    if clean:
+        clean_output(doc, config)
     results = {}
 
     with DocumentPool() as pool:
@@ -670,7 +762,14 @@ def export_all(doc, config, items=None, progress=None):
                 results[id(item)] = Result(item, ERROR, error)
             else:
                 status = REMATCHED if prepared.rematched else OK
-                results[id(item)] = Result(item, status, prepared.rematched, files)
+                message = prepared.rematched
+                limit = config.get("max_laser_thickness")
+                if item["kind"] == "dxf" and too_thick(item.get("thickness"), limit):
+                    # Written all the same: the limit is a check, the choice stays the user's
+                    status = TOO_THICK
+                    message = "; ".join(filter(None, [
+                        f"{item['thickness']:g} mm, laser limit {limit:g} mm", message]))
+                results[id(item)] = Result(item, status, message, files)
             if progress:
                 progress(done, len(ready))
     return [results[id(item)] for item in items]

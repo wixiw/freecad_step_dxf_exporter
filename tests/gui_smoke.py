@@ -86,10 +86,14 @@ def scenario():
     Gui.Selection.addSelection(doc.Name, outer.Name, f"{inner.Name}.{block.Name}.")
     Gui.runCommand("BatchExport_AddSelection")
     kinds = [(i["object"], i["kind"], i.get("face")) for i in panel.config["items"]]
-    check(kinds == [(plate.Name, "dxf", face), (block.Name, "step", None)], f"added {kinds}")
+    check(kinds == [(block.Name, "step", None), (plate.Name, "dxf", face)],
+          f"added, sorted by name {kinds}")
 
-    panel.table.item(0, gui.QUANTITY).setText("2")
-    panel.table.item(0, gui.STEP).setCheckState(QtCore.Qt.Checked)
+    def row(name):
+        return [core.item_name(i) for i in panel.config["items"]].index(name)
+
+    panel.table.item(row("Plate"), gui.QUANTITY).setText("2")
+    panel.table.item(row("Plate"), gui.STEP).setCheckState(QtCore.Qt.Checked)
     Gui.runCommand("BatchExport_ExportAll")
     settle()
     files = sorted(os.path.relpath(os.path.join(d, f), folder).replace(os.sep, "/")
@@ -101,45 +105,74 @@ def scenario():
     check(len(doc.Objects) == objects and not Gui.getDocument(doc.Name).Modified,
           "document left unmodified")
 
-    panel.highlight(0)
+    panel.highlight(row("Plate"))
     # The names selected may carry FreeCAD's topological naming, so compare what they resolve to
     selected = [core.resolve_selection(s.Object, name)
                 for s in Gui.Selection.getSelectionEx("", 0) for name in s.SubElementNames]
     check(selected == [(plate, face)], f"highlight {[(p.Label, f) for p, f in selected]}")
 
-    tip = panel.table.item(0, gui.NAME).toolTip().splitlines()
+    tip = panel.table.item(row("Plate"), gui.NAME).toolTip().splitlines()
     check(tip[0] == f"{outer.Label} › {inner.Label} › Plate", f"tooltip path {tip[0]!r}")
     check(tip[1] == f"{plate.Name} in {doc.Label}", f"tooltip name {tip[1]!r}")
     for action in (panel.show_in_tree, panel.zoom_to):
         Gui.Selection.clearSelection()
-        action(1)
+        action(row("Block"))
         settle()
         selected = [(s.Object, name) for s in Gui.Selection.getSelectionEx("", 0)
                     for name in s.SubElementNames]
         check(selected == [(outer, f"{inner.Name}.{block.Name}.")],
               f"{action.__name__} selects the block")
 
-    panel.set_kind([0], "step")
-    check(panel.table.item(0, gui.KIND).text() == "STEP" and not panel.table.item(0, gui.FACE).text(),
+    panel.set_kind([row("Plate")], "step")
+    r = row("Plate")
+    check(panel.table.item(r, gui.KIND).text() == "STEP" and not panel.table.item(r, gui.FACE).text(),
           "plate set to STEP only")
-    panel.set_kind([0], "dxf")
-    check(panel.config["items"][0].get("face") == face, "back to DXF with its face")
+    panel.set_kind([row("Plate")], "dxf")
+    check(panel.config["items"][row("Plate")].get("face") == face, "back to DXF with its face")
 
-    panel.table.item(0, gui.NAME).setText("Zeta")
-    panel.sort_by(gui.NAME)
-    names = [panel.table.item(r, gui.NAME).text() for r in (0, 1)]
-    check(names == ["Block", "Zeta"], f"sort by name {names}")
-    panel.sort_by(gui.NAME)
-    names = [panel.table.item(r, gui.NAME).text() for r in (0, 1)]
-    check(names == ["Zeta", "Block"], f"sort reversed {names}")
-    check([i.get("name") or i["label"] for i in core.load_config(doc.FileName)["items"]] == names,
-          "sorted order saved")
-    panel.table.item(0, gui.NAME).setText("Plate")
+    def names():
+        return [panel.table.item(r, gui.NAME).text() for r in range(panel.table.rowCount())]
 
-    panel.table.selectRow(0)
+    panel.table.item(row("Block"), gui.NAME).setText("Zeta")
+    check(names() == ["Plate", "Zeta"], f"kept sorted by name after a rename {names()}")
+    panel.sort_by(gui.NAME)
+    check(names() == ["Zeta", "Plate"], f"sort reversed {names()}")
+    stored = core.load_config(doc.FileName)
+    check([core.item_name(i) for i in stored["items"]] == names() and stored["sort_descending"],
+          "sort saved")
+    panel.sort_by(gui.KIND)
+    check(names() == ["Plate", "Zeta"], f"sort by kind {names()}")
+    panel.sort_by(gui.NAME)
+    panel.table.item(row("Zeta"), gui.NAME).setText("Block")
+    check(names() == ["Block", "Plate"], f"back to name order {names()}")
+
+    panel.limit.setValue(2)
+    panel.limit.editingFinished.emit()
+    check(core.load_config(doc.FileName)["max_laser_thickness"] == 2, "limit saved")
+    panel.thick_to_step()
+    check([i["kind"] for i in panel.config["items"]] == ["step", "step"], "thicker parts to STEP")
+    panel.set_kind([row("Plate")], "dxf")
+    panel.limit.setValue(0)
+    panel.limit.editingFinished.emit()
+    check(panel.config["max_laser_thickness"] is None, "no limit")
+
+    stale = os.path.join(folder, "fabrication", "laser", "Stale.dxf")
+    open(stale, "w").close()
+    asked = []
+    panel.confirm = lambda text: asked.append(text) or True
+    check(not panel.clean.isChecked(), "clean unchecked by default")
+    panel.clean.setChecked(True)
+    panel.export_all()
+    check(asked and not os.path.exists(stale), "clean asked and done")
+    check(not panel.clean.isChecked(), "clean unchecked after export")
+    check(os.path.exists(os.path.join(folder, "fabrication", "impression", "Block.step")),
+          "export after clean")
+
+    panel.table.selectRow(row("Plate"))
     panel.remove()
     panel.auto_fill()
-    check([i["kind"] for i in panel.config["items"]] == ["step", "dxf"], "remove and auto-fill")
+    check([(core.item_name(i), i["kind"]) for i in panel.config["items"]]
+          == [("Block", "step"), ("Plate", "dxf")], "remove and auto-fill, in name order")
     stored = core.load_config(doc.FileName)
     check(stored == panel.config, "list saved")
     panel.grab().save(os.path.splitext(LOG)[0] + ".png")

@@ -229,6 +229,42 @@ class TestExport(unittest.TestCase):
         self.assertEqual(item["face"], face)
         self.check_plate(self.export(config)[0].files[0])
 
+    def test_max_laser_thickness(self):
+        self.add_body("Plate", plate())
+        self.add_body("Thick", plate(thickness=8))
+        config = core.new_config()
+        config["max_laser_thickness"] = 5
+        core.build_config(self.doc, config)
+        self.assertEqual([i["kind"] for i in config["items"]], ["dxf", "step"])
+        thick = config["items"][1]
+        core.set_kind(thick, "dxf")  # chosen by hand: exported, with a warning
+        results = self.export(config)
+        self.assertEqual([r.status for r in results], [core.OK, core.TOO_THICK])
+        self.assertTrue(results[1].files[0].endswith("Thick_ep8.dxf"))
+        config["max_laser_thickness"] = None
+        self.assertEqual(self.export(config)[1].status, core.OK)
+
+    def test_clean_before_export(self):
+        self.add_body("Plate", plate())
+        config, _, _ = core.build_config(self.doc)
+        stale = self.path("laser", "old", "Removed_ep3.dxf")
+        kept = self.path("laser", "notes.txt")
+        for path in (stale, kept):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").close()
+        self.assertEqual(core.files_to_clean(self.doc, config), [stale])
+        with self.assertRaises(core.ExportError):
+            core.export_all(self.doc, config, items=config["items"], clean=True)
+        self.assertTrue(os.path.exists(stale))
+        self.export(config, clean=True)
+        self.assertFalse(os.path.exists(os.path.dirname(stale)))
+        self.assertTrue(os.path.exists(kept))
+        self.assertTrue(os.path.exists(self.path("laser", "Plate_ep3.dxf")))
+        for folder in (".", ".."):
+            config["output_dir"] = folder
+            with self.assertRaises(core.ExportError):
+                core.files_to_clean(self.doc, config)
+
     def test_edited_part_keeps_its_face(self):
         body = self.add_body("Plate", plate())
         config, _, _ = core.build_config(self.doc)
@@ -254,9 +290,10 @@ class TestExport(unittest.TestCase):
         self.add_body("Kept", plate())
         config, _, _ = core.build_config(self.doc)
         shape = core.own_shape(body)
-        core.set_face(config["items"][0], shape, core.largest_flat_face(shape))
+        self.assertEqual([i["label"] for i in config["items"]], ["Kept", "Lost"])
+        core.set_face(config["items"][1], shape, core.largest_flat_face(shape))
         self.replace_shape(body, plate(width=200, height=150))
-        lost, kept = self.export(config)
+        kept, lost = self.export(config)
         self.assertEqual((lost.status, lost.files), (core.ERROR, []))
         self.assertEqual(kept.status, core.OK)
 
@@ -312,6 +349,15 @@ class TestExport(unittest.TestCase):
         core.add_item(config, core.make_item(self.doc, body, name))
         self.assertEqual(len(config["items"]), 1)
         self.assertEqual(self.export(config)[0].files, [self.path("laser", "Plate_ep3.dxf")])
+
+    def test_sorted_by_name_by_default(self):
+        for label in ("coin 10", "Coin 2", "Arm"):
+            self.add_body(label, block())
+        config, _, _ = core.build_config(self.doc)
+        self.assertEqual([i["label"] for i in config["items"]], ["Arm", "Coin 2", "coin 10"])
+        config["sort_descending"] = True
+        core.sort_items(config)
+        self.assertEqual([i["label"] for i in config["items"]], ["coin 10", "Coin 2", "Arm"])
 
     def test_config_round_trip(self):
         self.add_body("Plaque é", plate())
