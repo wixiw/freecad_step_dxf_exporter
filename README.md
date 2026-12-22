@@ -19,6 +19,13 @@ updating the clone updates the addon. Restart FreeCAD.
 
 *Batch Export* is a menu and a toolbar, in every workbench. The document has to be saved once.
 
+![Batch Export toolbar](docs/buttons.png)
+
+The three buttons, left to right: show or hide the panel, add the selection to the list, export
+all.
+
+![Batch Export panel](docs/panel.png)
+
 1. Select a face and click *Add selection*: it becomes a DXF. Select a body: it becomes a STEP.
    *Auto-fill from document* lists every PartDesign body and guesses which ones are plates.
 2. Check the list. Clicking a row highlights the part. Name and quantity can be edited.
@@ -92,6 +99,14 @@ freecad -M <this folder> -u <scratch user.cfg> tests/gui_smoke.py
 
 The second one drives the panel in a real FreeCAD, writes `gui_smoke.log` in the temporary folder
 (or where `BATCH_EXPORT_SMOKE_LOG` says) and ends FreeCAD.
+
+## Discuss
+
+Questions, bugs and ideas are welcome:
+
+- [Robot Maker forum thread](https://www.robot-maker.com/forum/topic/15091-plugin-freecad-export-stepdxf/) (French)
+- [The author on Discord](https://discord.com/users/120262435025321991)
+- [Eurobot teams Discord server](https://discord.gg/tteC3Cp)
 
 ## Licence
 
