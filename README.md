@@ -42,14 +42,19 @@ To change the face of a part already listed, select the new face and click *Add 
   old ones stay unless you clean). A name typed in the *Name* column is kept.
 - **Part rebuilt or moved to another document:** its row is in error. Select the new part, or
   one of its faces, then right-click the row, *Point at the selected part*. On/off, quantity,
-  name and STEP choice are kept.
+  name, group and STEP choice are kept.
 - **STEP only:** right-click a laser part and choose *STEP only (no DXF)*, for a flat part that
   is 3D printed. *Laser part (DXF)* turns it back, with the same face. Works on several selected
   rows at once, and auto-fill keeps the choice.
 - **Tick or untick many rows:** click the *On* header to untick every row (or tick them all when
   none is ticked). Right-click selected rows to tick or untick them, or to tick only them.
+- **Subfolders:** *Subfolder levels* sorts the files into folders named after the assemblies, on 1
+  or 2 levels: `impression/Roof/Mast/Arm.step`. The top assembly is left out, and the parts of
+  other documents go to `Commun`. The *Group* column shows the folder; type another one to choose
+  it for that part, empty it to follow the tree again. Renaming an assembly, or moving a part,
+  changes the folder at the next export; the old files stay unless you clean.
 - **Sort:** the list is sorted by name ("Coin 2" before "Coin 10"), new parts included. Click
-  the *Name*, *Kind* or *Thickness* header to sort by it; click again to reverse. The
+  the *Name*, *Group*, *Kind* or *Thickness* header to sort by it; click again to reverse. The
   choice is saved in the list.
 - **Max laser thickness:** auto-fill lists thicker plates as STEP. Laser parts above it show their
   thickness in orange and export with the status *too thick* (the DXF is still written).
@@ -72,7 +77,8 @@ batch_export.cmd list   robot.FCStd
 ```
 
 `init` adds the bodies not listed yet and keeps the others. Its options are `--linked`, to include
-the bodies of linked documents, `--plates-also-step` and `--max-laser-thickness MM`. `export
+the bodies of linked documents, `--plates-also-step`, `--max-laser-thickness MM` and
+`--subfolder-levels N`. `export
 --clean` cleans the output subfolders first, as the panel does. `export` returns 1 if an item
 failed.
 Set `FREECADCMD` to choose which `freecadcmd` runs.
@@ -87,6 +93,8 @@ Set `FREECADCMD` to choose which `freecadcmd` runs.
   "output_dir": "fabrication",
   "dxf_subdir": "laser",
   "step_subdir": "impression",
+  "subfolder_levels": 0,
+  "common_subdir": "Commun",
   "plates_also_step": false,
   "max_laser_thickness": 6,
   "sort_by": "name",
@@ -106,10 +114,13 @@ Set `FREECADCMD` to choose which `freecadcmd` runs.
 | Key | Meaning |
 | --- | --- |
 | `output_dir` | Relative to the document, or absolute |
+| `subfolder_levels` | Assembly levels turned into subfolders: 0, 1 or 2 |
+| `common_subdir` | Subfolder of the parts of other documents, when `subfolder_levels` is not 0 |
 | `max_laser_thickness` | In mm, or `null` for no limit |
-| `sort_by`, `sort_descending` | Order of the list: `name`, `kind` or `thickness` |
+| `sort_by`, `sort_descending` | Order of the list: `name`, `group`, `kind` or `thickness` |
 | `object`, `file` | Internal name of the part; the document it lives in, when it is another one |
 | `label`, `name` | Label, refreshed at each export; optional file name to use instead |
+| `group` | Optional subfolder to use instead of the one given by the tree |
 | `face` | A face, or `auto` for the largest flat one |
 | `face_hint` | What the face looked like, to find it again. Written by the addon |
 | `thickness` | Measured at each export |

@@ -10,15 +10,15 @@ from PySide import QtCore, QtGui, QtWidgets
 
 from batch_export import core
 
-COLUMNS = ("On", "Name", "Kind", "Face", "Thickness", "STEP", "Status")
-ON, NAME, KIND, FACE, THICKNESS, STEP, STATUS = range(len(COLUMNS))
+COLUMNS = ("On", "Name", "Group", "Kind", "Face", "Thickness", "STEP", "Status")
+ON, NAME, GROUP, KIND, FACE, THICKNESS, STEP, STATUS = range(len(COLUMNS))
 STATUS_COLORS = {core.OK: "#2e7d32", core.REMATCHED: "#b26a00", core.TOO_THICK: "#b26a00",
                  core.ERROR: "#c62828"}
 
 _panel = None
 
 
-SORT_COLUMNS = {NAME: "name", KIND: "kind", THICKNESS: "thickness"}
+SORT_COLUMNS = {NAME: "name", GROUP: "group", KIND: "kind", THICKNESS: "thickness"}
 
 
 class Panel(QtWidgets.QDockWidget):
@@ -47,6 +47,17 @@ class Panel(QtWidgets.QDockWidget):
         self._button(folder, "…", "Choose the output folder", self.browse)
         self._button(folder, "Open folder", "Show the exported files", self.open_folder)
         layout.addLayout(folder)
+
+        levels = QtWidgets.QHBoxLayout()
+        levels.addWidget(QtWidgets.QLabel("Subfolder levels"))
+        self.levels = QtWidgets.QComboBox()
+        self.levels.addItems([str(n) for n in range(core.MAX_SUBFOLDER_LEVELS + 1)])
+        self.levels.setToolTip("Sort the files into subfolders named after the assemblies, the top "
+                               "one left out.\n0: no subfolder, except for the rows given a group")
+        self.levels.activated.connect(self._levels_chosen)
+        levels.addWidget(self.levels)
+        levels.addStretch()
+        layout.addLayout(levels)
 
         plates = QtWidgets.QHBoxLayout()
         self.plates = QtWidgets.QCheckBox("Also export STEP for laser parts")
@@ -90,7 +101,7 @@ class Panel(QtWidgets.QDockWidget):
         self.table.horizontalHeader().sectionClicked.connect(self.sort_by)
         self.table.horizontalHeader().setToolTip(
             "Click On to untick every row (or tick them all when none is ticked).\n"
-            "Click Name, Kind or Thickness to sort the list; click again to reverse")
+            "Click Name, Group, Kind or Thickness to sort the list; click again to reverse")
         self.table.itemChanged.connect(self._cell_changed)
         self.table.cellClicked.connect(lambda row, _column: self.highlight(row))
         self.table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
@@ -144,7 +155,7 @@ class Panel(QtWidgets.QDockWidget):
         try:
             if doc:
                 self.config = core.load_config(doc.FileName)
-                core.sort_items(self.config)  # saved with the next change
+                core.sort_items(self.config, doc)  # saved with the next change
                 usable = True
             self.say("" if doc else "No document open")
         except core.ExportError as error:
@@ -167,6 +178,7 @@ class Panel(QtWidgets.QDockWidget):
         header.setSortIndicator(column, QtCore.Qt.DescendingOrder
                                 if self.config["sort_descending"] else QtCore.Qt.AscendingOrder)
         self.folder.setText(self.config["output_dir"])
+        self.levels.setCurrentIndex(self.config["subfolder_levels"])
         self.plates.setChecked(bool(self.config["plates_also_step"]))
         self.limit.setValue(self.config["max_laser_thickness"] or 0)
         self.table.setRowCount(len(self.config["items"]))
@@ -181,6 +193,9 @@ class Panel(QtWidgets.QDockWidget):
         self._cell(row, ON, checked=item.get("enabled", True))
         name = self._cell(row, NAME, item.get("name") or item.get("label", ""), editable=True)
         name.setToolTip(self.where(item))
+        self._cell(row, GROUP, core.item_group(self.doc, self.config, item), editable=True).setToolTip(
+            "Subfolder chosen by hand; empty the cell to follow the tree again" if item.get("group")
+            else "Subfolder given by the tree; type another one to choose it, such as Roof/Mast")
         self._cell(row, KIND, item["kind"].upper()).setToolTip(
             "Right-click: STEP only (no DXF), or laser part (DXF)")
         self._cell(row, FACE, item.get("face", "auto") if dxf else "")
@@ -234,7 +249,7 @@ class Panel(QtWidgets.QDockWidget):
         self.fill()
 
     def resort(self):
-        core.sort_items(self.config)
+        core.sort_items(self.config, self.doc)
         self.save()
         self.fill()
 
@@ -256,6 +271,11 @@ class Panel(QtWidgets.QDockWidget):
                 item["name"] = text
             else:
                 item.pop("name", None)
+        elif cell.column() == GROUP:
+            if text and text != core.auto_group(self.doc, self.config, item):
+                item["group"] = text
+            else:
+                item.pop("group", None)
         self.resort()
 
     def _folder_edited(self):
@@ -264,6 +284,10 @@ class Panel(QtWidgets.QDockWidget):
             self.config["output_dir"] = text
             self.save()
         self.folder.setText(text)
+
+    def _levels_chosen(self, levels):
+        self.config["subfolder_levels"] = levels
+        self.resort()
 
     def _plates_clicked(self, checked):
         self.config["plates_also_step"] = bool(checked)
@@ -484,8 +508,8 @@ class Panel(QtWidgets.QDockWidget):
                 if item.get("name") == obj.Label:
                     item.pop("name")
                 changed = True
-        if changed:
-            self.resort()
+        if changed or (self.config["subfolder_levels"] and hasattr(obj, "Group")):
+            self.resort()  # a renamed assembly renames its subfolder
 
     def show_in_tree(self, row):
         """Select the part, then unfold and scroll the tree view down to it."""

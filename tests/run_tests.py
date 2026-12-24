@@ -354,18 +354,59 @@ class TestExport(unittest.TestCase):
         old = self.add_body("Old", plate())
         config, _, _ = core.build_config(self.doc)
         item = config["items"][0]
-        item.update(quantity=3, name="Side")
+        item.update(quantity=3, name="Side", group="Walls")
         core.set_step_of_plate(item, True)
         new = self.add_body("New", plate(holes=((12, 25), (50, 30))))
         core.retarget(self.doc, config, item, new)
         self.assertEqual((item["object"], item["label"], item["face"]), (new.Name, "New", "auto"))
         self.assertEqual((item["quantity"], item["name"], item["formats"]), (3, "Side", ["dxf", "step"]))
+        self.assertEqual(item["group"], "Walls")
         self.check_plate(self.export(config)[0].files[0], holes=2)
         core.add_item(config, core.make_item(self.doc, old, kind="step"))
         with self.assertRaises(core.ExportError):
             core.retarget(self.doc, config, config["items"][1], new)
         self.assertTrue(core.item_is(self.doc, item, new))
         self.assertFalse(core.item_is(self.doc, item, old))
+
+    def test_subfolders(self):
+        top = self.doc.addObject("Assembly::AssemblyObject", "Top")
+        roof = self.doc.addObject("App::Part", "Roof")
+        roof.Label = "Platine toit"
+        shelf = self.doc.addObject("App::DocumentObjectGroup", "Shelf")
+        mast = self.doc.addObject("App::Part", "Mast")
+        top.addObject(roof)
+        roof.addObject(shelf)
+        shelf.addObject(mast)
+        self.add_body("Deep", block(), mast)
+        self.add_body("Loose", plate())
+        self.add_body("Under top", block(), top)
+        config, _, _ = core.build_config(self.doc)
+        deep = next(i for i in config["items"] if i["label"] == "Deep")
+
+        def folders():
+            root = core.output_dir(self.doc, config)
+            results = self.export(config)
+            return {r.item["label"]: os.path.relpath(os.path.dirname(r.files[0]), root)
+                    .replace(os.sep, "/") for r in results}
+
+        others = {"Loose": "laser", "Under top": "impression"}
+        self.assertEqual(folders(), {"Deep": "impression", **others})
+        config["subfolder_levels"] = 1
+        self.assertEqual(folders(), {"Deep": "impression/Platine_toit", **others})
+        config["subfolder_levels"] = 2
+        self.assertEqual(folders(), {"Deep": "impression/Platine_toit/Shelf", **others})
+        deep["group"] = "../Bras été/../x"
+        self.assertEqual(folders(), {"Deep": "impression/part/Bras_ete/part/x", **others})
+        config["sort_by"] = "group"
+        deep["group"] = "A"
+        core.sort_items(config, self.doc)
+        self.assertEqual([i["label"] for i in config["items"]], ["Loose", "Under top", "Deep"])
+        self.assertEqual(core.auto_group(self.doc, config, {"file": "x.FCStd", "object": "Body"}),
+                         "Commun")
+        self.assertEqual(len(core.files_to_clean(self.doc, config)), 6)
+        config["subfolder_levels"] = 3
+        core.save_config(self.doc.FileName, config)
+        self.assertRaises(core.ExportError, core.load_config, self.doc.FileName)
 
     def test_sorted_by_name_by_default(self):
         for label in ("coin 10", "Coin 2", "Arm"):

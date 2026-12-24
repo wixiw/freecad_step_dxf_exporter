@@ -35,6 +35,8 @@ def init(doc, options):
         if options.max_laser_thickness <= 0:
             raise core.ExportError("--max-laser-thickness must be more than 0")
         config["max_laser_thickness"] = options.max_laser_thickness
+    if options.subfolder_levels is not None:
+        config["subfolder_levels"] = options.subfolder_levels
     config, added, skipped = core.build_config(doc, config, options.linked)
     for item in added:
         print("added  ", describe(item))
@@ -100,6 +102,9 @@ def parse(arguments):
                                  help="also export the STEP of the plates")
             command.add_argument("--max-laser-thickness", type=float, metavar="MM",
                                  help="plates thicker than this are listed as STEP")
+            command.add_argument("--subfolder-levels", type=int,
+                                 choices=range(core.MAX_SUBFOLDER_LEVELS + 1),
+                                 help="assembly levels turned into subfolders")
     return parser.parse_args(arguments)
 
 

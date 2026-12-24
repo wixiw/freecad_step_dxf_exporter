@@ -147,6 +147,28 @@ def scenario():
     panel.table.item(row("Zeta"), gui.NAME).setText("Block")
     check(names() == ["Block", "Plate"], f"back to name order {names()}")
 
+    # The containers are plain parts here: with no top assembly, the outermost is a level too
+    panel.levels.setCurrentIndex(1)
+    panel.levels.activated.emit(1)
+    def groups():
+        return [panel.table.item(r, gui.GROUP).text() for r in range(panel.table.rowCount())]
+    check(groups() == [outer.Label] * 2, f"group from the tree {groups()}")
+    old_label, outer.Label = outer.Label, "Robot"
+    settle()
+    check(groups() == ["Robot"] * 2, f"assembly renamed {groups()}")
+    outer.Label = old_label
+    settle()
+    panel.table.item(row("Plate"), gui.GROUP).setText("Walls")
+    check(core.load_config(doc.FileName)["items"][row("Plate")]["group"] == "Walls", "group saved")
+    panel.sort_by(gui.GROUP)
+    check(groups() == sorted(groups()), f"sort by group {groups()}")
+    panel.sort_by(gui.NAME)
+    panel.table.item(row("Plate"), gui.GROUP).setText("")
+    check("group" not in panel.config["items"][row("Plate")], "group back to the tree")
+    panel.levels.setCurrentIndex(0)
+    panel.levels.activated.emit(0)
+    check(groups() == ["", ""], "no subfolder")
+
     block.Label = "Cube"
     settle()
     check(names() == ["Cube", "Plate"] and core.item_name(core.load_config(doc.FileName)["items"][0])

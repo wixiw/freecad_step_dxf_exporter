@@ -22,12 +22,15 @@ CONFIG_DEFAULTS = {
     "output_dir": "fabrication",
     "dxf_subdir": "laser",
     "step_subdir": "impression",
+    "subfolder_levels": 0,  # assembly levels turned into subfolders, 0 to MAX_SUBFOLDER_LEVELS
+    "common_subdir": "Commun",  # with subfolder_levels: parts that live in another document
     "plates_also_step": False,
     "max_laser_thickness": None,  # mm; None: no limit
-    "sort_by": "name",  # order of the list: name, kind or thickness
+    "sort_by": "name",  # order of the list: name, group, kind or thickness
     "sort_descending": False,
     "items": [],
 }
+MAX_SUBFOLDER_LEVELS = 2
 FORMATS = ("dxf", "step", "stl", "3mf")
 
 PLATE_VOLUME_TOLERANCE = 0.05  # relative; lets chamfers and countersinks through
@@ -83,9 +86,16 @@ SORT_FIELDS = {
 }
 
 
-def sort_items(config):
-    """Put the items in the order the list asks for, the name breaking ties."""
-    key = SORT_FIELDS.get(config.get("sort_by"), SORT_FIELDS["name"])
+def sort_items(config, doc=None):
+    """Put the items in the order the list asks for, the name breaking ties.
+
+    `doc` is needed to sort by group, which comes from the tree.
+    """
+    if config.get("sort_by") == "group" and doc is not None:
+        def key(item):
+            return natural_key(item_group(doc, config, item))
+    else:
+        key = SORT_FIELDS.get(config.get("sort_by"), SORT_FIELDS["name"])
     config["items"].sort(key=lambda item: (key(item), natural_key(item_name(item))),
                          reverse=bool(config.get("sort_descending")))
 
@@ -120,11 +130,16 @@ def load_config(doc_path):
     if limit is not None and (isinstance(limit, bool) or not isinstance(limit, (int, float))
                               or limit <= 0):
         raise ExportError(f"{path}: \"max_laser_thickness\" must be a number of mm, or null")
+    levels = config["subfolder_levels"]
+    if isinstance(levels, bool) or levels not in range(MAX_SUBFOLDER_LEVELS + 1):
+        raise ExportError(f"{path}: \"subfolder_levels\" must be 0 to {MAX_SUBFOLDER_LEVELS}")
     for item in config["items"]:
         if not isinstance(item, dict) or "object" not in item:
             raise ExportError(f"{path}: every item needs an \"object\"")
         if item.get("kind") not in ("dxf", "step"):
             raise ExportError(f"{path}: item {item['object']} needs a kind, \"dxf\" or \"step\"")
+        if not isinstance(item.get("group", ""), str):
+            raise ExportError(f"{path}: the group of item {item['object']} must be a text")
     return config
 
 
@@ -549,7 +564,7 @@ def item_is(doc, item, obj):
 def retarget(doc, config, item, part, face=None):
     """Point an item at another part (a part rebuilt, or moved to another document).
 
-    What the user chose is kept: on, quantity, own name, laser or STEP and extra formats. The face
+    What the user chose is kept: on, quantity, own name and group, laser or STEP and extra formats. The face
     is the one given, else the old item's laser part gets the largest flat face.
     """
     others = [i for i in config["items"] if i is not item and item_is(doc, i, part)]
@@ -560,7 +575,7 @@ def retarget(doc, config, item, part, face=None):
     else:
         new = make_item(doc, part, kind="step")
         new["formats"] = item_formats(item)
-    for key in ("quantity", "enabled", "name"):
+    for key in ("quantity", "enabled", "name", "group"):
         if key in item:
             new[key] = item[key]
     if new["kind"] == "dxf" and item["kind"] == "dxf" and item.get("formats"):
@@ -623,7 +638,7 @@ def build_config(doc, config=None, linked=False):
                 known.add(key)
                 added.append(item)
     config["items"].extend(added)
-    sort_items(config)
+    sort_items(config, doc)
     return config, added, skipped
 
 
@@ -679,6 +694,43 @@ def clean_output(doc, config):
             os.rmdir(folder)
             folder = os.path.dirname(folder)
     return files
+
+
+def _containers(obj):
+    """What holds the object in its own document, outermost first: assemblies, parts, groups."""
+    found = []
+    while True:
+        obj = obj.getParentGroup() or obj.getParentGeoFeatureGroup()
+        if obj is None or obj in found:
+            return found[::-1]
+        found.append(obj)
+
+
+def auto_group(doc, config, item):
+    """Subfolder given by the assembly tree, such as "Roof/Mast"; empty when there is none.
+
+    The top assembly holds everything, so it does not count as a level.
+    """
+    levels = config["subfolder_levels"]
+    if not levels:
+        return ""
+    if item.get("file"):
+        return clean_name(config["common_subdir"])
+    obj = doc.getObject(item["object"])
+    chain = _containers(obj) if obj else []
+    if chain and chain[0].isDerivedFrom("Assembly::AssemblyObject"):
+        chain = chain[1:]
+    return "/".join(clean_name(container.Label) for container in chain[:levels])
+
+
+def item_group(doc, config, item):
+    """Subfolder of the item's files: the group chosen by the user, else the one of the tree."""
+    return item.get("group") or auto_group(doc, config, item)
+
+
+def group_path(group):
+    """Relative folder of a group. Each level is cleaned, so it cannot leave the output folder."""
+    return os.path.join("", *(clean_name(p) for p in re.split(r"[/\\]", group) if p.strip()))
 
 
 def base_name(item):
@@ -786,7 +838,8 @@ def export_all(doc, config, items=None, progress=None, clean=False):
         for done, prepared in enumerate(ready, 1):
             item = prepared.item
             subfolder = config["dxf_subdir" if item["kind"] == "dxf" else "step_subdir"]
-            files, error = _attempt(_write, prepared, os.path.join(root, subfolder))
+            folder = os.path.join(root, subfolder, group_path(item_group(doc, config, item)))
+            files, error = _attempt(_write, prepared, os.path.normpath(folder))
             if error:
                 results[id(item)] = Result(item, ERROR, error)
             else:
