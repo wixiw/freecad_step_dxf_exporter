@@ -30,7 +30,7 @@ all.
    anything else a STEP (the same test as auto-fill). Select a face instead to choose the
    outline: it becomes a DXF of that face. A body already listed is left as it is.
    *Auto-fill from document* lists every PartDesign body and guesses which ones are plates.
-2. Check the list. Clicking a row highlights the part. Name and quantity can be edited.
+2. Check the list. Clicking a row highlights the part. The name can be edited.
 3. *Export all*, or *Export selected rows*.
 
 To change the face of a part already listed, select the new face and click *Add selection* again.
@@ -49,7 +49,7 @@ To change the face of a part already listed, select the new face and click *Add 
 - **Tick or untick many rows:** click the *On* header to untick every row (or tick them all when
   none is ticked). Right-click selected rows to tick or untick them, or to tick only them.
 - **Sort:** the list is sorted by name ("Coin 2" before "Coin 10"), new parts included. Click
-  the *Name*, *Kind*, *Thickness* or *Qty* header to sort by it; click again to reverse. The
+  the *Name*, *Kind* or *Thickness* header to sort by it; click again to reverse. The
   choice is saved in the list.
 - **Max laser thickness:** auto-fill lists thicker plates as STEP. Laser parts above it show their
   thickness in orange and export with the status *too thick* (the DXF is still written).
@@ -107,15 +107,16 @@ Set `FREECADCMD` to choose which `freecadcmd` runs.
 | --- | --- |
 | `output_dir` | Relative to the document, or absolute |
 | `max_laser_thickness` | In mm, or `null` for no limit |
-| `sort_by`, `sort_descending` | Order of the list: `name`, `kind`, `thickness` or `quantity` |
+| `sort_by`, `sort_descending` | Order of the list: `name`, `kind` or `thickness` |
 | `object`, `file` | Internal name of the part; the document it lives in, when it is another one |
 | `label`, `name` | Label, refreshed at each export; optional file name to use instead |
 | `face` | A face, or `auto` for the largest flat one |
 | `face_hint` | What the face looked like, to find it again. Written by the addon |
 | `thickness` | Measured at each export |
+| `quantity` | For your information: shown by `list`, not in the panel nor in the file names |
 | `formats` | Among `dxf`, `step`, `stl`, `3mf`; the default follows `kind` |
 
-This gives `fabrication/laser/Rail_plate_ep3_x2.dxf` and `fabrication/impression/Arm.step`. When
+This gives `fabrication/laser/Rail_plate_ep3.dxf` and `fabrication/impression/Arm.step`. When
 two parts would get the same file name, the internal name is added to both.
 
 **When a part is edited**, FreeCAD may renumber its faces. The face is then searched by its hint:

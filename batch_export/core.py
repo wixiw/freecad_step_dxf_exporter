@@ -24,7 +24,7 @@ CONFIG_DEFAULTS = {
     "step_subdir": "impression",
     "plates_also_step": False,
     "max_laser_thickness": None,  # mm; None: no limit
-    "sort_by": "name",  # order of the list: name, kind, thickness or quantity
+    "sort_by": "name",  # order of the list: name, kind or thickness
     "sort_descending": False,
     "items": [],
 }
@@ -80,7 +80,6 @@ SORT_FIELDS = {
     "kind": lambda item: item["kind"],
     "thickness": lambda item: (item["kind"] != "dxf" or item.get("thickness") is None,
                                item.get("thickness") or 0),
-    "quantity": lambda item: item.get("quantity", 1),
 }
 
 
@@ -687,9 +686,6 @@ def base_name(item):
     name = clean_name(item.get("name") or item.get("label") or item["object"])
     if item["kind"] == "dxf":
         name += f"_ep{round(item['thickness'], 2):g}"
-    quantity = item.get("quantity", 1)
-    if quantity > 1:
-        name += f"_x{quantity}"
     return name
 
 

@@ -94,14 +94,13 @@ def scenario():
     def row(name):
         return [core.item_name(i) for i in panel.config["items"]].index(name)
 
-    panel.table.item(row("Plate"), gui.QUANTITY).setText("2")
     panel.table.item(row("Plate"), gui.STEP).setCheckState(QtCore.Qt.Checked)
     Gui.runCommand("BatchExport_ExportAll")
     settle()
     files = sorted(os.path.relpath(os.path.join(d, f), folder).replace(os.sep, "/")
                    for d, _, names in os.walk(folder) for f in names if d != folder)
-    check(files == ["fabrication/impression/Block.step", "fabrication/laser/Plate_ep3_x2.dxf",
-                    "fabrication/laser/Plate_ep3_x2.step"], f"files {files}")
+    check(files == ["fabrication/impression/Block.step", "fabrication/laser/Plate_ep3.dxf",
+                    "fabrication/laser/Plate_ep3.step"], f"files {files}")
     check([panel.table.item(r, gui.STATUS).text() for r in (0, 1)] == ["ok", "ok"], "status")
     check(App.ActiveDocument == doc and panel.doc_name == doc.Name, "document still active")
     check(len(doc.Objects) == objects and not Gui.getDocument(doc.Name).Modified,
@@ -162,7 +161,7 @@ def scenario():
     doc.recompute()
     Gui.Selection.clearSelection()
     Gui.Selection.addSelection(doc.Name, outer.Name, f"{inner.Name}.{spare.Name}.")
-    panel.table.item(row("Block"), gui.QUANTITY).setText("4")
+    panel.config["items"][row("Block")]["quantity"] = 4
     panel.retarget(row("Block"))
     item = panel.config["items"][row("Spare")]
     check((item["object"], item["kind"], item["quantity"]) == (spare.Name, "step", 4),
@@ -186,7 +185,6 @@ def scenario():
     panel.table.selectRow(row("Flat"))
     panel.remove()
     doc.removeObject(flat.Name)
-    panel.table.item(row("Block"), gui.QUANTITY).setText("1")
     doc.removeObject(spare.Name)
 
     panel.sort_by(gui.ON)

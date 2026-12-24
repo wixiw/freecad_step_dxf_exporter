@@ -199,7 +199,7 @@ class TestExport(unittest.TestCase):
         config["items"][0]["formats"] = ["step", "stl", "3mf"]
         result = self.export(config)[0]
         self.assertEqual([os.path.basename(f) for f in result.files],
-                         [f"Bras_e_flipper_x2.{e}" for e in ("step", "stl", "3mf")])
+                         [f"Bras_e_flipper.{e}" for e in ("step", "stl", "3mf")])
         shape = Part.read(result.files[0])
         self.assertAlmostEqual(shape.Volume, body.Shape.Volume, 2)
         self.assertAlmostEqual(shape.BoundBox.XMin, 0, 3)

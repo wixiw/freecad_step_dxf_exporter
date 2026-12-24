@@ -10,15 +10,15 @@ from PySide import QtCore, QtGui, QtWidgets
 
 from batch_export import core
 
-COLUMNS = ("On", "Name", "Kind", "Face", "Thickness", "Qty", "STEP", "Status")
-ON, NAME, KIND, FACE, THICKNESS, QUANTITY, STEP, STATUS = range(len(COLUMNS))
+COLUMNS = ("On", "Name", "Kind", "Face", "Thickness", "STEP", "Status")
+ON, NAME, KIND, FACE, THICKNESS, STEP, STATUS = range(len(COLUMNS))
 STATUS_COLORS = {core.OK: "#2e7d32", core.REMATCHED: "#b26a00", core.TOO_THICK: "#b26a00",
                  core.ERROR: "#c62828"}
 
 _panel = None
 
 
-SORT_COLUMNS = {NAME: "name", KIND: "kind", THICKNESS: "thickness", QUANTITY: "quantity"}
+SORT_COLUMNS = {NAME: "name", KIND: "kind", THICKNESS: "thickness"}
 
 
 class Panel(QtWidgets.QDockWidget):
@@ -90,7 +90,7 @@ class Panel(QtWidgets.QDockWidget):
         self.table.horizontalHeader().sectionClicked.connect(self.sort_by)
         self.table.horizontalHeader().setToolTip(
             "Click On to untick every row (or tick them all when none is ticked).\n"
-            "Click Name, Kind, Thickness or Qty to sort the list; click again to reverse")
+            "Click Name, Kind or Thickness to sort the list; click again to reverse")
         self.table.itemChanged.connect(self._cell_changed)
         self.table.cellClicked.connect(lambda row, _column: self.highlight(row))
         self.table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
@@ -189,7 +189,6 @@ class Panel(QtWidgets.QDockWidget):
         if core.too_thick(thickness, limit):
             thick.setForeground(QtGui.QBrush(QtGui.QColor(STATUS_COLORS[core.TOO_THICK])))
             thick.setToolTip(f"Above the laser limit of {limit:g} mm: right-click, STEP only")
-        self._cell(row, QUANTITY, str(item.get("quantity", 1)), editable=True)
         also_step = "step" in (item.get("formats") or [item["kind"]])
         self._cell(row, STEP, checked=also_step, enabled=dxf)
         status = self._cell(row, STATUS, str(result) if result else "")
@@ -257,8 +256,6 @@ class Panel(QtWidgets.QDockWidget):
                 item["name"] = text
             else:
                 item.pop("name", None)
-        elif cell.column() == QUANTITY and text.isdecimal() and int(text) > 0:
-            item["quantity"] = int(text)
         self.resort()
 
     def _folder_edited(self):
